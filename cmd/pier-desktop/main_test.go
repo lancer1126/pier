@@ -6,7 +6,7 @@ import (
 )
 
 func TestStartOrAttachHubSelfContained(t *testing.T) {
-	url, cleanup, err := startOrAttachHub("127.0.0.1:0", 5*time.Minute, "")
+	url, cleanup, err := startOrAttachHub("127.0.0.1:0", 5*time.Minute, "", "")
 	if err != nil {
 		t.Fatalf("startOrAttachHub failed: %v", err)
 	}

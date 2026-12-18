@@ -171,6 +171,13 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 		t.Fatalf("expected injected pier-token meta in index.html, got: %s", string(htmlBytes))
 	}
 
+	// 4b. Missing static asset under /assets/ must return 404 (never HTML fallback).
+	resp, err = http.Get(ts.URL + "/assets/does-not-exist.js")
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing /assets/ file, got %d (err=%v)", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
 	// 5. Open session via REST with bearer token
 	openReq, _ := http.NewRequest("POST", ts.URL+"/api/sessions/open", bytes.NewBufferString(`{"cwd":"`+tmp+`"}`))
 	openReq.Header.Set("Authorization", "Bearer "+tok)

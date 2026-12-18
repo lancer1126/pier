@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -33,16 +34,21 @@ func main() {
 	addr := flag.String("addr", defaultAddr, "local Hub listen address")
 	idleTimeout := flag.Duration("idle-timeout", 15*time.Minute, "idle session recycle timeout")
 	piCmd := flag.String("pi-cmd", "", "override local host pi CLI executable path")
+	devProxy := flag.String("dev-proxy", "", "reverse proxy frontend requests to dev server (e.g. http://127.0.0.1:5173)")
 	flag.Parse()
 
-	targetURL, cleanup, err := startOrAttachHub(*addr, *idleTimeout, *piCmd)
+	if closeLog := setupDesktopLog(); closeLog != nil {
+		defer closeLog()
+	}
+
+	targetURL, cleanup, err := startOrAttachHub(*addr, *idleTimeout, *piCmd, *devProxy)
 	if err != nil {
 		log.Fatalf("start pier hub: %v", err)
 	}
 	defer cleanup()
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "pier",
 			Width:     1280,
 			Height:    840,
@@ -51,6 +57,13 @@ func main() {
 			URL:       targetURL,
 			StateKey:  "pier-main",
 		})
+		if win != nil {
+			if pg := win.Page(); pg != nil {
+				pg.OnDidFailLoad(func(e *mygo.LoadError) {
+					log.Printf("webview load failed: url=%s code=%d err=%s", e.URL, e.Code, e.Description)
+				})
+			}
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {
@@ -58,7 +71,25 @@ func main() {
 	}
 }
 
-func startOrAttachHub(addr string, idleTimeout time.Duration, piCmd string) (string, func(), error) {
+func setupDesktopLog() func() {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return nil
+	}
+	logDir := filepath.Join(dir, "pier")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Join(logDir, "pier.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil
+	}
+	log.SetOutput(f)
+	log.Printf("=== pier %s starting (%s/%s) ===", version, runtime.GOOS, runtime.GOARCH)
+	return func() { _ = f.Close() }
+}
+
+func startOrAttachHub(addr string, idleTimeout time.Duration, piCmd, devProxy string) (string, func(), error) {
 	baseURL := "http://" + addr
 	if isHealthy(baseURL) {
 		return baseURL, func() {}, nil
@@ -89,9 +120,10 @@ func startOrAttachHub(addr string, idleTimeout time.Duration, piCmd string) (str
 
 	h := hub.New(localMgr, remotes...)
 	srv, err := server.NewWithHub(server.Config{
-		Version: version,
-		Distro:  os.Getenv("WSL_DISTRO_NAME"),
-		Token:   token,
+		Version:     version,
+		Distro:      os.Getenv("WSL_DISTRO_NAME"),
+		Token:       token,
+		DevProxyURL: devProxy,
 	}, h)
 	if err != nil {
 		h.Shutdown()

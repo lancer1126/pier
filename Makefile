@@ -6,9 +6,16 @@ EMBED_DIR := cmd/pier-desktop/embed
 LDFLAGS := -s -w
 VERSION := 0.2.0
 
-.PHONY: all web daemon embed-daemon desktop installer build install-daemon test clean
+.PHONY: all dev web daemon embed-daemon desktop installer build install-daemon test clean
 
 all: build
+
+dev:
+	@echo "Starting pier dev mode: http://127.0.0.1:5173 (proxy -> pierd :19520)"
+	@trap 'kill 0' INT TERM EXIT; \
+	  go run ./cmd/pierd --addr 127.0.0.1:19520 --dev-proxy http://127.0.0.1:5173 & \
+	  (cd web && pnpm dev) & \
+	  wait
 
 web:
 	cd web && pnpm build

@@ -38,7 +38,8 @@ func TestWSLLaunchScriptDoesNotKillSelfAndReplacesStale(t *testing.T) {
 
 	runLaunch := func(binRel, hash string) int {
 		script := buildWSLLaunchScript("tok-"+hash, tokRel, pidRel, binRel, testPort, hash, logPath)
-		cmd := exec.Command("bash", "-lc", script)
+		cmd := exec.Command("bash", "-s")
+		cmd.Stdin = strings.NewReader(script)
 		cmd.Env = append(os.Environ(), "HOME="+tmpHome)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

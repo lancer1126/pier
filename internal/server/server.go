@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -313,13 +314,15 @@ func (s *Server) handleFrontend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reqPath := strings.TrimPrefix(filepath.Clean(r.URL.Path), "/")
+	// Always use URL/io.fs forward-slash path cleaning (filepath.Clean turns '/' into '\' on Windows!).
+	cleanURLPath := path.Clean("/" + r.URL.Path)
+	reqPath := strings.TrimPrefix(cleanURLPath, "/")
 	if reqPath == "" || reqPath == "." {
 		s.serveIndexHTML(w)
 		return
 	}
 
-	// Serve static asset if present in embedded webdist; otherwise SPA fallback to index.html.
+	// Serve static asset if present in embedded webdist; never serve HTML fallback for missing /assets/*.
 	if f, err := s.webFS.Open(reqPath); err == nil {
 		st, serr := f.Stat()
 		_ = f.Close()
@@ -331,6 +334,10 @@ func (s *Server) handleFrontend(w http.ResponseWriter, r *http.Request) {
 			http.FileServer(http.FS(s.webFS)).ServeHTTP(w, r)
 			return
 		}
+	}
+	if strings.HasPrefix(reqPath, "assets/") {
+		http.NotFound(w, r)
+		return
 	}
 
 	s.serveIndexHTML(w)

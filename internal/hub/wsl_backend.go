@@ -349,9 +349,12 @@ func (b *WSLBackend) deployAndStart(ctx context.Context) error {
 	}
 
 	// 2. Gracefully stop any stale pierd occupying this bridge port, write token, and launch the matching build.
+	// Pass script over stdin (`bash -s`) to avoid Windows->WSL argv quoting pitfalls, and use `setsid` so
+	// pierd survives after wsl.exe exits.
 	launchScript := buildWSLLaunchScript(tok, tokRel, pidRel, binRel, b.port, b.buildHash, logPath)
-	launchCmd := exec.CommandContext(ctx, "wsl.exe", "-d", b.distro, "--", "bash", "-lc", launchScript)
+	launchCmd := exec.CommandContext(ctx, "wsl.exe", "-d", b.distro, "--", "bash", "-s")
 	hideCmdWindow(launchCmd)
+	launchCmd.Stdin = strings.NewReader(launchScript)
 	if out, err := launchCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("launch pierd in WSL %s failed: %w (%s)", b.distro, err, strings.TrimSpace(string(out)))
 	}
@@ -359,31 +362,49 @@ func (b *WSLBackend) deployAndStart(ctx context.Context) error {
 }
 
 func buildWSLLaunchScript(tok, tokRel, pidRel, binRel string, port int, buildHash, logPath string) string {
-	// Anchor pgrep at executable argv[0] (^[^ ]*pierd) and explicitly exclude $$ / $PPID
-	// so the launching `bash -lc` process never matches its own command line.
 	return fmt.Sprintf(
-		`set -e; `+
-			`mkdir -p "$HOME/.local/share/pier"; `+
-			`if [ -f "%s" ]; then `+
-			`  OLD_PID="$(cat "%s" 2>/dev/null || true)"; `+
-			`  if [ -n "$OLD_PID" ] && [ "$OLD_PID" != "$$" ] && [ "$OLD_PID" != "$PPID" ]; then kill "$OLD_PID" 2>/dev/null || true; fi; `+
-			`fi; `+
-			`for p in $(pgrep -f '^[^ ]*pierd.*--addr 127\.0\.0\.1:%d([[:space:]]|$)' 2>/dev/null || true); do `+
-			`  if [ "$p" != "$$" ] && [ "$p" != "$PPID" ]; then kill "$p" 2>/dev/null || true; fi; `+
-			`done; `+
-			`sleep 0.25; `+
-			`umask 077; printf '%%s\n' '%s' > "%s"; `+
-			`export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; `+
-			`if [ -d "$HOME/.nvm/versions/node" ]; then `+
-			`  LATEST_NODE="$(ls -1d "$HOME/.nvm/versions/node"/*/bin 2>/dev/null | sort -V | tail -n 1)"; `+
-			`  [ -n "$LATEST_NODE" ] && export PATH="$LATEST_NODE:$PATH"; `+
-			`fi; `+
-			`BIN="%s"; `+
-			`if [ ! -x "$BIN" ]; then BIN="$(command -v pierd || echo "$HOME/.local/bin/pierd")"; fi; `+
-			`if [ ! -x "$BIN" ]; then echo "pierd binary not found in WSL" >&2; exit 127; fi; `+
-			`nohup "$BIN" --addr "127.0.0.1:%d" --token-file "%s" --build-hash "%s" >"%s" 2>&1 </dev/null & `+
-			`echo $! > "%s"`,
-		pidRel, pidRel, port, tok, tokRel, binRel, port, tokRel, buildHash, logPath, pidRel,
+		`set -e
+mkdir -p "$HOME/.local/share/pier"
+if [ -f "%s" ]; then
+  OLD_PID="$(cat "%s" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && [ "$OLD_PID" != "$$" ] && [ "$OLD_PID" != "$PPID" ]; then
+    kill "$OLD_PID" 2>/dev/null || true
+  fi
+fi
+for p in $(pgrep -f '^[^ ]*pierd.*--addr 127\.0\.0\.1:%d([[:space:]]|$)' 2>/dev/null || true); do
+  if [ "$p" != "$$" ] && [ "$p" != "$PPID" ]; then
+    kill "$p" 2>/dev/null || true
+  fi
+done
+sleep 0.25
+umask 077
+printf '%%s\n' '%s' > "%s"
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+if [ -d "$HOME/.nvm/versions/node" ]; then
+  LATEST_NODE="$(ls -1d "$HOME/.nvm/versions/node"/*/bin 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "$LATEST_NODE" ]; then
+    export PATH="$LATEST_NODE:$PATH"
+  fi
+fi
+BIN="%s"
+if [ ! -x "$BIN" ]; then
+  BIN="$(command -v pierd || echo "$HOME/.local/bin/pierd")"
+fi
+if [ ! -x "$BIN" ]; then
+  echo "pierd binary not found in WSL" >&2
+  exit 127
+fi
+if command -v setsid >/dev/null 2>&1; then
+  setsid "$BIN" --addr "127.0.0.1:%d" --token-file "%s" --build-hash "%s" >"%s" 2>&1 </dev/null &
+else
+  nohup "$BIN" --addr "127.0.0.1:%d" --token-file "%s" --build-hash "%s" >"%s" 2>&1 </dev/null &
+fi
+echo $! > "%s"
+`,
+		pidRel, pidRel, port, tok, tokRel, binRel,
+		port, tokRel, buildHash, logPath,
+		port, tokRel, buildHash, logPath,
+		pidRel,
 	)
 }
 
