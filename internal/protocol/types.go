@@ -1,0 +1,231 @@
+package protocol
+
+import "encoding/json"
+
+// ModelInfo describes a model supported by an agent provider.
+type ModelInfo struct {
+	Provider      string   `json:"provider"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name,omitempty"`
+	Reasoning     bool     `json:"reasoning,omitempty"`
+	ContextWindow int      `json:"contextWindow,omitempty"`
+	MaxTokens     int      `json:"maxTokens,omitempty"`
+	Input         []string `json:"input,omitempty"`
+}
+
+// SupportsImage reports whether this model accepts inline image inputs.
+func (m *ModelInfo) SupportsImage() bool {
+	if m == nil {
+		return false
+	}
+	for _, in := range m.Input {
+		if in == "image" {
+			return true
+		}
+	}
+	return false
+}
+
+// ContextUsage tracks context window utilization for an active session.
+type ContextUsage struct {
+	Tokens        *int     `json:"tokens,omitempty"`
+	ContextWindow *int     `json:"contextWindow,omitempty"`
+	Percent       *float64 `json:"percent,omitempty"`
+}
+
+// SlashCommand describes a slash command exposed by the provider.
+type SlashCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Source      string `json:"source"`
+	InputHint   string `json:"inputHint,omitempty"`
+}
+
+// ImageAttachment is an image payload sent from the frontend.
+type ImageAttachment struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+	Name     string `json:"name,omitempty"`
+}
+
+// HistorySessionSummary is a fast disk-scanned summary of a persisted session.
+type HistorySessionSummary struct {
+	ID                 string `json:"id"`
+	Provider           string `json:"provider"`
+	SessionFile        string `json:"sessionFile"`
+	Cwd                string `json:"cwd"`
+	Title              string `json:"title"`
+	FirstPromptPreview string `json:"firstPromptPreview,omitempty"`
+	LastPromptPreview  string `json:"lastPromptPreview,omitempty"`
+	Model              string `json:"model,omitempty"`
+	ThinkingLevel      string `json:"thinkingLevel,omitempty"`
+	LastActivityAt     string `json:"lastActivityAt"`
+	IsActive           bool   `json:"isActive"`
+	IsRunning          bool   `json:"isRunning"`
+}
+
+// ActiveSessionState represents the live state of a managed session.
+type ActiveSessionState struct {
+	SessionID           string              `json:"sessionId"`
+	Provider            string              `json:"provider"`
+	Cwd                 string              `json:"cwd"`
+	SessionFile         string              `json:"sessionFile,omitempty"`
+	Title               string              `json:"title,omitempty"`
+	Model               *ModelInfo          `json:"model,omitempty"`
+	ThinkingLevel       string              `json:"thinkingLevel"`
+	IsStreaming         bool                `json:"isStreaming"`
+	IsCompacting        bool                `json:"isCompacting"`
+	MessageCount        int                 `json:"messageCount"`
+	PendingMessageCount int                 `json:"pendingMessageCount"`
+	ContextUsage        *ContextUsage       `json:"contextUsage,omitempty"`
+	AvailableModels     []ModelInfo         `json:"availableModels,omitempty"`
+	Commands            []SlashCommand      `json:"commands,omitempty"`
+	PendingExtensionUI  *ExtensionUIRequest `json:"pendingExtensionUI,omitempty"`
+}
+
+// ContentPart is a structured content item in a user/assistant/custom message.
+type ContentPart struct {
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	Thinking  string `json:"thinking,omitempty"`
+	Data      string `json:"data,omitempty"`
+	MimeType  string `json:"mimeType,omitempty"`
+	Path      string `json:"path,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Arguments any    `json:"arguments,omitempty"`
+}
+
+// ChatMessage is the provider-agnostic message format used for replay and streaming.
+type ChatMessage struct {
+	ID           string        `json:"id,omitempty"`
+	Role         string        `json:"role"`
+	Timestamp    int64         `json:"timestamp,omitempty"`
+	Content      []ContentPart `json:"content,omitempty"`
+	Provider     string        `json:"provider,omitempty"`
+	Model        string        `json:"model,omitempty"`
+	StopReason   string        `json:"stopReason,omitempty"`
+	ErrorMessage string        `json:"errorMessage,omitempty"`
+	ToolCallID   string        `json:"toolCallId,omitempty"`
+	ToolName     string        `json:"toolName,omitempty"`
+	Result       any           `json:"result,omitempty"`
+	IsError      bool          `json:"isError,omitempty"`
+	Command      string        `json:"command,omitempty"`
+	Output       string        `json:"output,omitempty"`
+	ExitCode     *int          `json:"exitCode,omitempty"`
+	Cancelled    bool          `json:"cancelled,omitempty"`
+}
+
+// ExtensionUIRequest represents an interactive UI prompt or toast emitted by a provider extension.
+type ExtensionUIRequest struct {
+	ID           string         `json:"id"`
+	Method       string         `json:"method"`
+	Title        string         `json:"title,omitempty"`
+	Message      string         `json:"message,omitempty"`
+	Level        string         `json:"level,omitempty"`
+	Options      []any          `json:"options,omitempty"`
+	Placeholder  string         `json:"placeholder,omitempty"`
+	DefaultValue string         `json:"defaultValue,omitempty"`
+	Raw          map[string]any `json:"raw,omitempty"`
+}
+
+// ExtensionUIResponse is sent back to the provider when the user answers an extension UI request.
+type ExtensionUIResponse struct {
+	ID        string  `json:"id"`
+	Value     *string `json:"value,omitempty"`
+	Confirmed *bool   `json:"confirmed,omitempty"`
+	Cancelled bool    `json:"cancelled,omitempty"`
+}
+
+// HealthResponse is returned by GET /health.
+type HealthResponse struct {
+	OK      bool   `json:"ok"`
+	Version string `json:"version"`
+	Distro  string `json:"distro"`
+}
+
+// BootstrapResponse is returned by GET /api/bootstrap.
+type BootstrapResponse struct {
+	Token             string   `json:"token"`
+	Distro            string   `json:"distro"`
+	HomeDir           string   `json:"homeDir"`
+	DefaultWorkspaces []string `json:"defaultWorkspaces"`
+}
+
+// OpenSessionRequest is the payload for POST /api/sessions/open.
+type OpenSessionRequest struct {
+	Provider      string `json:"provider,omitempty"`
+	Cwd           string `json:"cwd"`
+	SessionFile   string `json:"sessionFile,omitempty"`
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinkingLevel,omitempty"`
+}
+
+// SessionSnapshotResponse is returned by open/get session endpoints.
+type SessionSnapshotResponse struct {
+	State    ActiveSessionState `json:"state"`
+	Messages []ChatMessage      `json:"messages"`
+}
+
+// DirEntry represents one directory in GET /api/workspaces/dirs.
+type DirEntry struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsGit bool   `json:"isGit"`
+}
+
+// ListDirsResponse is returned by GET /api/workspaces/dirs.
+type ListDirsResponse struct {
+	Path    string     `json:"path"`
+	Parent  string     `json:"parent"`
+	Entries []DirEntry `json:"entries"`
+}
+
+// ClientFrame is a WebSocket frame sent from the frontend to the daemon.
+type ClientFrame struct {
+	Type               string            `json:"type"`
+	ReqID              string            `json:"reqId,omitempty"`
+	SessionID          string            `json:"sessionId,omitempty"`
+	Message            string            `json:"message,omitempty"`
+	Images             []ImageAttachment `json:"images,omitempty"`
+	CustomInstructions string            `json:"customInstructions,omitempty"`
+	Provider           string            `json:"provider,omitempty"`
+	ModelID            string            `json:"modelId,omitempty"`
+	Level              string            `json:"level,omitempty"`
+	// Extension UI response fields
+	ID        string  `json:"id,omitempty"`
+	Value     *string `json:"value,omitempty"`
+	Confirmed *bool   `json:"confirmed,omitempty"`
+	Cancelled bool    `json:"cancelled,omitempty"`
+}
+
+// ServerEvent is a normalized WebSocket frame sent from the daemon to the frontend.
+type ServerEvent struct {
+	Type          string              `json:"type"`
+	ReqID         string              `json:"reqId,omitempty"`
+	SessionID     string              `json:"sessionId,omitempty"`
+	OK            *bool               `json:"ok,omitempty"`
+	Error         string              `json:"error,omitempty"`
+	State         *ActiveSessionState `json:"state,omitempty"`
+	Messages      []ChatMessage       `json:"messages,omitempty"`
+	Message       *ChatMessage        `json:"message,omitempty"`
+	DeltaType     string              `json:"deltaType,omitempty"`
+	ContentIndex  int                 `json:"contentIndex,omitempty"`
+	Delta         string              `json:"delta,omitempty"`
+	ToolCallID    string              `json:"toolCallId,omitempty"`
+	ToolName      string              `json:"toolName,omitempty"`
+	Args          any                 `json:"args,omitempty"`
+	PartialResult any                 `json:"partialResult,omitempty"`
+	Result        any                 `json:"result,omitempty"`
+	IsError       bool                `json:"isError,omitempty"`
+	Reason        string              `json:"reason,omitempty"`
+	ErrorMessage  string              `json:"errorMessage,omitempty"`
+	Aborted       bool                `json:"aborted,omitempty"`
+	Attempt       int                 `json:"attempt,omitempty"`
+	MaxAttempts   int                 `json:"maxAttempts,omitempty"`
+	DelayMs       int                 `json:"delayMs,omitempty"`
+	Success       *bool               `json:"success,omitempty"`
+	FinalError    string              `json:"finalError,omitempty"`
+	Request       *ExtensionUIRequest `json:"request,omitempty"`
+	Raw           json.RawMessage     `json:"raw,omitempty"`
+}
