@@ -43,6 +43,7 @@ const fallbackIndexHTML = `<!DOCTYPE html>
 // Config configures the HTTP + WebSocket daemon server.
 type Config struct {
 	Version     string
+	BuildHash   string
 	Distro      string
 	Token       string
 	DisableAuth bool
@@ -142,9 +143,10 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, protocol.HealthResponse{
-		OK:      true,
-		Version: s.cfg.Version,
-		Distro:  s.cfg.Distro,
+		OK:        true,
+		Version:   s.cfg.Version,
+		BuildHash: s.cfg.BuildHash,
+		Distro:    s.cfg.Distro,
 	})
 }
 

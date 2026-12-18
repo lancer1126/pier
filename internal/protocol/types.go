@@ -154,9 +154,10 @@ type ExtensionUIResponse struct {
 
 // HealthResponse is returned by GET /health.
 type HealthResponse struct {
-	OK      bool   `json:"ok"`
-	Version string `json:"version"`
-	Distro  string `json:"distro"`
+	OK        bool   `json:"ok"`
+	Version   string `json:"version"`
+	BuildHash string `json:"buildHash,omitempty"`
+	Distro    string `json:"distro"`
 }
 
 // BootstrapResponse is returned by GET /api/bootstrap.

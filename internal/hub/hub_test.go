@@ -2,10 +2,17 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"pier/internal/manager"
 	"pier/internal/protocol"
+	"pier/internal/provider"
 )
 
 func TestResolveTargetAndWSLPaths(t *testing.T) {
@@ -149,4 +156,196 @@ func TestHubRoutingAndUNCAutoSwitch(t *testing.T) {
 	if len(rem.sent) != 1 || rem.sent[0].SessionID != "r-1" || rem.sent[0].Message != "hello wsl" {
 		t.Fatalf("unexpected forwarded frame: %+v", rem.sent)
 	}
+}
+
+func TestWSLBackendBuildHashUpgradeAndNonBlockingRead(t *testing.T) {
+	var currentHash atomic.Value
+	currentHash.Store("stale-hash")
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_ = json.NewEncoder(w).Encode(protocol.HealthResponse{
+				OK:        true,
+				Version:   "0.2.0",
+				BuildHash: currentHash.Load().(string),
+				Distro:    "Ubuntu-24.04",
+			})
+		case "/api/bootstrap":
+			_ = json.NewEncoder(w).Encode(protocol.BootstrapResponse{
+				Token:   "new-bridge-token",
+				HomeDir: "/home/dev",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	b := NewWSLBackend(WSLBackendConfig{
+		Distro:     "Ubuntu-24.04",
+		PierdGZ:    []byte("fake-gzip-bytes"),
+		VersionTag: "fresh-hash",
+	})
+	b.baseURL = ts.URL
+
+	deployStarted := make(chan struct{})
+	allowDeployFinish := make(chan struct{})
+	var deployCount atomic.Int32
+	b.deployFunc = func(_ context.Context) error {
+		deployCount.Add(1)
+		close(deployStarted)
+		<-allowDeployFinish
+		currentHash.Store("fresh-hash")
+		return nil
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- b.EnsureReady(context.Background())
+	}()
+
+	// Wait until stale hash triggers deployFunc.
+	select {
+	case <-deployStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stale buildHash to trigger deployFunc")
+	}
+
+	// While deployFunc is blocked, Env() and IsRunning() must return immediately without waiting for startMu.
+	start := time.Now()
+	env := b.Env()
+	running := b.IsRunning()
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("Env()/IsRunning() blocked during EnsureReady (%v)", elapsed)
+	}
+	if env.ID != "wsl:Ubuntu-24.04" || running {
+		t.Fatalf("unexpected mid-deploy state: env=%+v running=%v", env, running)
+	}
+
+	close(allowDeployFinish)
+	if err := <-errCh; err != nil {
+		t.Fatalf("EnsureReady failed after upgrade: %v", err)
+	}
+	if deployCount.Load() != 1 || !b.IsRunning() || b.Env().HomeDir != "/home/dev" {
+		t.Fatalf("unexpected post-upgrade state: deploys=%d running=%v env=%+v", deployCount.Load(), b.IsRunning(), b.Env())
+	}
+}
+
+type raceProvider struct {
+	sess *raceSession
+}
+
+func (p *raceProvider) Name() string { return "pi" }
+func (p *raceProvider) ListHistory(_ context.Context, _ provider.ListHistoryOptions) ([]protocol.HistorySessionSummary, error) {
+	return nil, nil
+}
+func (p *raceProvider) StartSession(_ context.Context, in provider.StartSessionInput) (provider.RuntimeSession, error) {
+	p.sess = &raceSession{
+		id:   "local-race-1",
+		cwd:  in.Cwd,
+		subs: make(map[uint64]func(protocol.ServerEvent)),
+	}
+	return p.sess, nil
+}
+
+type raceSession struct {
+	id     string
+	cwd    string
+	mu     sync.Mutex
+	subSeq uint64
+	subs   map[uint64]func(protocol.ServerEvent)
+}
+
+func (s *raceSession) SessionID() string    { return s.id }
+func (s *raceSession) ProviderName() string { return "pi" }
+func (s *raceSession) Cwd() string          { return s.cwd }
+func (s *raceSession) State() protocol.ActiveSessionState {
+	return protocol.ActiveSessionState{SessionID: s.id, Provider: "pi", Cwd: s.cwd}
+}
+func (s *raceSession) GetHistory(_ context.Context) ([]protocol.ChatMessage, error) { return nil, nil }
+func (s *raceSession) RefreshState(_ context.Context) (protocol.ActiveSessionState, error) {
+	return s.State(), nil
+}
+func (s *raceSession) Prompt(_ context.Context, _ string, _ []protocol.ImageAttachment) error { return nil }
+func (s *raceSession) Steer(_ context.Context, _ string, _ []protocol.ImageAttachment) error  { return nil }
+func (s *raceSession) Abort(_ context.Context) error                                          { return nil }
+func (s *raceSession) Compact(_ context.Context, _ string) error                              { return nil }
+func (s *raceSession) SetModel(_ context.Context, _, _ string) error                          { return nil }
+func (s *raceSession) SetThinkingLevel(_ context.Context, _ string) error                     { return nil }
+func (s *raceSession) RespondExtensionUI(_ context.Context, _ protocol.ExtensionUIResponse) error {
+	return nil
+}
+func (s *raceSession) Close() error { return nil }
+func (s *raceSession) Subscribe(fn func(protocol.ServerEvent)) func() {
+	s.mu.Lock()
+	s.subSeq++
+	id := s.subSeq
+	s.subs[id] = fn
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		delete(s.subs, id)
+		s.mu.Unlock()
+	}
+}
+func (s *raceSession) emitSharedState() {
+	st := protocol.ActiveSessionState{SessionID: s.id, Provider: "pi", Cwd: s.cwd, IsStreaming: true}
+	ev := protocol.ServerEvent{Type: "state_changed", SessionID: s.id, State: &st}
+	s.mu.Lock()
+	fns := make([]func(protocol.ServerEvent), 0, len(s.subs))
+	for _, fn := range s.subs {
+		fns = append(fns, fn)
+	}
+	s.mu.Unlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
+func TestHubSubscribeConcurrentNoRace(t *testing.T) {
+	rp := &raceProvider{}
+	localMgr := manager.New(manager.Config{}, rp)
+	defer localMgr.Shutdown()
+
+	h := New(localMgr)
+	defer h.Shutdown()
+
+	ctx := context.Background()
+	snap, err := h.OpenSession(ctx, protocol.OpenSessionRequest{Cwd: "/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	makeReader := func() func(protocol.ServerEvent) {
+		ch := make(chan protocol.ServerEvent, 64)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				ev := <-ch
+				_, _ = json.Marshal(ev)
+			}
+		}()
+		return func(ev protocol.ServerEvent) {
+			ch <- ev
+		}
+	}
+
+	_, unsub1, err := h.Subscribe(ctx, snap.State.SessionID, makeReader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub1()
+	_, unsub2, err := h.Subscribe(ctx, snap.State.SessionID, makeReader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub2()
+
+	for i := 0; i < 40; i++ {
+		rp.sess.emitSharedState()
+	}
+	wg.Wait()
 }

@@ -16,7 +16,7 @@ import (
 	"pier/internal/server"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	defaultAddr := os.Getenv("PIER_ADDR")
@@ -30,6 +30,7 @@ func main() {
 	tokenFile := flag.String("token-file", "", "path to auth token file (default ~/.pier/token)")
 	noAuth := flag.Bool("no-auth", false, "disable bearer/query token auth (local testing only)")
 	piCmd := flag.String("pi-cmd", "", "override pi CLI executable path (default: $PI_COMMAND or 'pi')")
+	buildHash := flag.String("build-hash", "", "build hash reported by /health for embedded version checks")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -57,6 +58,7 @@ func main() {
 
 	srv, err := server.New(server.Config{
 		Version:     version,
+		BuildHash:   *buildHash,
 		Distro:      os.Getenv("WSL_DISTRO_NAME"),
 		Token:       token,
 		DisableAuth: *noAuth,

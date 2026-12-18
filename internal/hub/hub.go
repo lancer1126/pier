@@ -292,8 +292,11 @@ func (h *Hub) Subscribe(ctx context.Context, sessionID string, fn func(protocol.
 	if envID == LocalEnvID {
 		snap, unsub, err := h.local.Subscribe(innerID, func(ev protocol.ServerEvent) {
 			if ev.State != nil {
-				ev.State.EnvID = h.localEnv.ID
-				ev.State.EnvLabel = h.localEnv.Label
+				// Copy-on-write so concurrent subscribers do not race on the shared ActiveSessionState pointer.
+				st := *ev.State
+				st.EnvID = h.localEnv.ID
+				st.EnvLabel = h.localEnv.Label
+				ev.State = &st
 			}
 			fn(ev)
 		})

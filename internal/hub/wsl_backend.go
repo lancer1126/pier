@@ -113,11 +113,13 @@ type WSLBackend struct {
 	baseURL    string
 	httpClient *http.Client
 
-	mu      sync.Mutex
-	token   string
-	homeDir string
-	running bool
-	closed  bool
+	startMu    sync.Mutex
+	stateMu    sync.RWMutex
+	token      string
+	homeDir    string
+	running    bool
+	closed     bool
+	deployFunc func(context.Context) error
 
 	// Upstream WS bridge to the WSL pierd
 	wsMu      sync.Mutex
@@ -142,7 +144,7 @@ func NewWSLBackend(cfg WSLBackendConfig) *WSLBackend {
 	if hash == "" {
 		hash = "dev"
 	}
-	return &WSLBackend{
+	b := &WSLBackend{
 		distro:     cfg.Distro,
 		envID:      MakeWSLEnvID(cfg.Distro),
 		envLabel:   "WSL · " + cfg.Distro,
@@ -153,6 +155,8 @@ func NewWSLBackend(cfg WSLBackendConfig) *WSLBackend {
 		httpClient: &http.Client{Timeout: 60 * time.Second},
 		subs:       make(map[string]map[uint64]func(protocol.ServerEvent)),
 	}
+	b.deployFunc = b.deployAndStart
+	return b
 }
 
 func deterministicWSLPort(distro string) int {
@@ -162,10 +166,10 @@ func deterministicWSLPort(distro string) int {
 }
 
 func (b *WSLBackend) Env() protocol.EnvironmentInfo {
-	b.mu.Lock()
+	b.stateMu.RLock()
 	running := b.running
 	homeDir := b.homeDir
-	b.mu.Unlock()
+	b.stateMu.RUnlock()
 	return protocol.EnvironmentInfo{
 		ID:        b.envID,
 		Kind:      "wsl",
@@ -178,35 +182,52 @@ func (b *WSLBackend) Env() protocol.EnvironmentInfo {
 }
 
 func (b *WSLBackend) IsRunning() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
 	return b.running
 }
 
-// EnsureReady verifies the WSL pierd is healthy with matching version, or deploys and starts it silently.
-func (b *WSLBackend) EnsureReady(ctx context.Context) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+func (b *WSLBackend) getToken() string {
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	return b.token
+}
 
-	if b.closed {
+func (b *WSLBackend) isClosed() bool {
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	return b.closed
+}
+
+// EnsureReady verifies the WSL pierd is healthy with matching build hash, or deploys and starts it silently.
+// Note: startMu serializes deployment while stateMu is only held briefly for memory reads/writes so Env()/IsRunning() never block.
+func (b *WSLBackend) EnsureReady(ctx context.Context) error {
+	b.startMu.Lock()
+	defer b.startMu.Unlock()
+
+	if b.isClosed() {
 		return errors.New("wsl backend closed")
 	}
 
-	if b.checkHealthLocked(ctx) && b.token != "" {
-		b.running = true
-		return nil
-	}
-
-	// Ensure we have a bridge token (reuse bootstrap if already running with matching binary, otherwise deploy).
-	if b.checkHealthLocked(ctx) {
-		if err := b.fetchBootstrapLocked(ctx); err == nil {
+	if b.checkHealth(ctx) {
+		if b.getToken() != "" {
+			b.stateMu.Lock()
 			b.running = true
+			b.stateMu.Unlock()
+			return nil
+		}
+		if err := b.fetchBootstrap(ctx); err == nil {
+			b.stateMu.Lock()
+			b.running = true
+			b.stateMu.Unlock()
 			return nil
 		}
 	}
 
-	if err := b.deployAndStartLocked(ctx); err != nil {
+	if err := b.deployFunc(ctx); err != nil {
+		b.stateMu.Lock()
 		b.running = false
+		b.stateMu.Unlock()
 		return err
 	}
 
@@ -217,9 +238,14 @@ func (b *WSLBackend) EnsureReady(ctx context.Context) error {
 			return ctx.Err()
 		default:
 		}
-		if b.checkHealthLocked(ctx) {
-			if err := b.fetchBootstrapLocked(ctx); err == nil {
+		if b.isClosed() {
+			return errors.New("wsl backend closed")
+		}
+		if b.checkHealth(ctx) {
+			if err := b.fetchBootstrap(ctx); err == nil {
+				b.stateMu.Lock()
 				b.running = true
+				b.stateMu.Unlock()
 				return nil
 			}
 		}
@@ -228,7 +254,7 @@ func (b *WSLBackend) EnsureReady(ctx context.Context) error {
 	return fmt.Errorf("WSL daemon (%s) did not become healthy at %s within 12s", b.distro, b.baseURL)
 }
 
-func (b *WSLBackend) checkHealthLocked(ctx context.Context) bool {
+func (b *WSLBackend) checkHealth(ctx context.Context) bool {
 	cctx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, b.baseURL+"/health", nil)
@@ -247,10 +273,14 @@ func (b *WSLBackend) checkHealthLocked(ctx context.Context) bool {
 	if err := json.NewDecoder(resp.Body).Decode(&hr); err != nil || !hr.OK {
 		return false
 	}
+	// When running with an embedded pierd binary, require exact buildHash match so upgrades always replace stale daemons.
+	if len(b.pierdGZ) > 0 && hr.BuildHash != b.buildHash {
+		return false
+	}
 	return true
 }
 
-func (b *WSLBackend) fetchBootstrapLocked(ctx context.Context) error {
+func (b *WSLBackend) fetchBootstrap(ctx context.Context) error {
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, b.baseURL+"/api/bootstrap", nil)
@@ -269,27 +299,34 @@ func (b *WSLBackend) fetchBootstrapLocked(ctx context.Context) error {
 	if err := json.NewDecoder(resp.Body).Decode(&br); err != nil {
 		return err
 	}
+	b.stateMu.Lock()
 	if br.Token != "" {
 		b.token = br.Token
 	}
 	if br.HomeDir != "" {
 		b.homeDir = br.HomeDir
 	}
+	b.stateMu.Unlock()
 	return nil
 }
 
-func (b *WSLBackend) deployAndStartLocked(ctx context.Context) error {
-	if b.token == "" {
+func (b *WSLBackend) deployAndStart(ctx context.Context) error {
+	tok := b.getToken()
+	if tok == "" {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
 			return err
 		}
-		b.token = hex.EncodeToString(buf)
+		tok = hex.EncodeToString(buf)
+		b.stateMu.Lock()
+		b.token = tok
+		b.stateMu.Unlock()
 	}
 
 	binName := "pierd-" + b.buildHash
 	binRel := "$HOME/.local/share/pier/" + binName
 	tokRel := fmt.Sprintf("$HOME/.local/share/pier/bridge-%d.token", b.port)
+	pidRel := fmt.Sprintf("$HOME/.local/share/pier/bridge-%d.pid", b.port)
 	logPath := fmt.Sprintf("/tmp/pierd-%d.log", b.port)
 
 	// 1. Deploy embedded pierd binary into WSL if missing.
@@ -311,10 +348,13 @@ func (b *WSLBackend) deployAndStartLocked(ctx context.Context) error {
 		}
 	}
 
-	// 2. Write token and launch pierd in background with full Linux/nvm PATH.
+	// 2. Gracefully stop any stale pierd occupying this bridge port, write token, and launch the matching build.
 	launchScript := fmt.Sprintf(
 		`set -e; `+
 			`mkdir -p "$HOME/.local/share/pier"; `+
+			`if [ -f "%s" ]; then OLD_PID="$(cat "%s" 2>/dev/null || true)"; [ -n "$OLD_PID" ] && kill "$OLD_PID" 2>/dev/null || true; fi; `+
+			`pkill -f "pierd.*127\.0\.0\.1:%d" 2>/dev/null || true; `+
+			`sleep 0.25; `+
 			`umask 077; printf '%%s\n' '%s' > "%s"; `+
 			`export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; `+
 			`if [ -d "$HOME/.nvm/versions/node" ]; then `+
@@ -324,8 +364,9 @@ func (b *WSLBackend) deployAndStartLocked(ctx context.Context) error {
 			`BIN="%s"; `+
 			`if [ ! -x "$BIN" ]; then BIN="$(command -v pierd || echo "$HOME/.local/bin/pierd")"; fi; `+
 			`if [ ! -x "$BIN" ]; then echo "pierd binary not found in WSL" >&2; exit 127; fi; `+
-			`nohup "$BIN" --addr "127.0.0.1:%d" --token-file "%s" >"%s" 2>&1 </dev/null &`,
-		b.token, tokRel, binRel, b.port, tokRel, logPath,
+			`nohup "$BIN" --addr "127.0.0.1:%d" --token-file "%s" --build-hash "%s" >"%s" 2>&1 </dev/null & `+
+			`echo $! > "%s"`,
+		pidRel, pidRel, b.port, tok, tokRel, binRel, b.port, tokRel, b.buildHash, logPath, pidRel,
 	)
 	launchCmd := exec.CommandContext(ctx, "wsl.exe", "-d", b.distro, "--", "bash", "-lc", launchScript)
 	hideCmdWindow(launchCmd)
@@ -351,10 +392,7 @@ func (b *WSLBackend) doJSON(ctx context.Context, method, path string, body any, 
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	tok := b.token
-	b.mu.Unlock()
-	if tok != "" {
+	if tok := b.getToken(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	if body != nil {
@@ -494,9 +532,7 @@ func (b *WSLBackend) ensureWS(ctx context.Context) error {
 	}
 	b.wsMu.Unlock()
 
-	b.mu.Lock()
-	tok := b.token
-	b.mu.Unlock()
+	tok := b.getToken()
 
 	wsURL := strings.Replace(b.baseURL, "http://", "ws://", 1) + "/ws?token=" + url.QueryEscape(tok)
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
@@ -632,9 +668,9 @@ func (b *WSLBackend) SendCommand(ctx context.Context, frame protocol.ClientFrame
 }
 
 func (b *WSLBackend) Close() {
-	b.mu.Lock()
+	b.stateMu.Lock()
 	b.closed = true
-	b.mu.Unlock()
+	b.stateMu.Unlock()
 
 	b.wsMu.Lock()
 	if b.wsStop != nil {
