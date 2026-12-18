@@ -349,11 +349,28 @@ func (b *WSLBackend) deployAndStart(ctx context.Context) error {
 	}
 
 	// 2. Gracefully stop any stale pierd occupying this bridge port, write token, and launch the matching build.
-	launchScript := fmt.Sprintf(
+	launchScript := buildWSLLaunchScript(tok, tokRel, pidRel, binRel, b.port, b.buildHash, logPath)
+	launchCmd := exec.CommandContext(ctx, "wsl.exe", "-d", b.distro, "--", "bash", "-lc", launchScript)
+	hideCmdWindow(launchCmd)
+	if out, err := launchCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("launch pierd in WSL %s failed: %w (%s)", b.distro, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func buildWSLLaunchScript(tok, tokRel, pidRel, binRel string, port int, buildHash, logPath string) string {
+	// Anchor pgrep at executable argv[0] (^[^ ]*pierd) and explicitly exclude $$ / $PPID
+	// so the launching `bash -lc` process never matches its own command line.
+	return fmt.Sprintf(
 		`set -e; `+
 			`mkdir -p "$HOME/.local/share/pier"; `+
-			`if [ -f "%s" ]; then OLD_PID="$(cat "%s" 2>/dev/null || true)"; [ -n "$OLD_PID" ] && kill "$OLD_PID" 2>/dev/null || true; fi; `+
-			`pkill -f "pierd.*127\.0\.0\.1:%d" 2>/dev/null || true; `+
+			`if [ -f "%s" ]; then `+
+			`  OLD_PID="$(cat "%s" 2>/dev/null || true)"; `+
+			`  if [ -n "$OLD_PID" ] && [ "$OLD_PID" != "$$" ] && [ "$OLD_PID" != "$PPID" ]; then kill "$OLD_PID" 2>/dev/null || true; fi; `+
+			`fi; `+
+			`for p in $(pgrep -f '^[^ ]*pierd.*--addr 127\.0\.0\.1:%d([[:space:]]|$)' 2>/dev/null || true); do `+
+			`  if [ "$p" != "$$" ] && [ "$p" != "$PPID" ]; then kill "$p" 2>/dev/null || true; fi; `+
+			`done; `+
 			`sleep 0.25; `+
 			`umask 077; printf '%%s\n' '%s' > "%s"; `+
 			`export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; `+
@@ -366,14 +383,8 @@ func (b *WSLBackend) deployAndStart(ctx context.Context) error {
 			`if [ ! -x "$BIN" ]; then echo "pierd binary not found in WSL" >&2; exit 127; fi; `+
 			`nohup "$BIN" --addr "127.0.0.1:%d" --token-file "%s" --build-hash "%s" >"%s" 2>&1 </dev/null & `+
 			`echo $! > "%s"`,
-		pidRel, pidRel, b.port, tok, tokRel, binRel, b.port, tokRel, b.buildHash, logPath, pidRel,
+		pidRel, pidRel, port, tok, tokRel, binRel, port, tokRel, buildHash, logPath, pidRel,
 	)
-	launchCmd := exec.CommandContext(ctx, "wsl.exe", "-d", b.distro, "--", "bash", "-lc", launchScript)
-	hideCmdWindow(launchCmd)
-	if out, err := launchCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("launch pierd in WSL %s failed: %w (%s)", b.distro, err, strings.TrimSpace(string(out)))
-	}
-	return nil
 }
 
 func (b *WSLBackend) doJSON(ctx context.Context, method, path string, body any, out any) error {
