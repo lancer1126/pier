@@ -1,9 +1,9 @@
 # Binaries & build outputs
-bin/
-dist/
+/bin/
+/dist/
 *.exe
-pierd
-pier
+/pierd
+/pier
 
 # Embedded web build (rebuilt by scripts/build.sh; keep placeholder .gitkeep)
 internal/server/webdist/*
