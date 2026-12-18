@@ -220,6 +220,20 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 		}
 	}
 
+	// Verify failed command WITHOUT reqId still emits error ack so clients never silently drop failures.
+	_ = conn.WriteJSON(protocol.ClientFrame{Type: "prompt", SessionID: "missing-session", Message: "lost?"})
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var sawErrAck bool
+	for !sawErrAck {
+		var ev protocol.ServerEvent
+		if err := conn.ReadJSON(&ev); err != nil {
+			t.Fatalf("expected error ack for missing session, got read err: %v", err)
+		}
+		if ev.Type == "ack" && ev.SessionID == "missing-session" && ev.OK != nil && !*ev.OK && strings.Contains(ev.Error, "not found") {
+			sawErrAck = true
+		}
+	}
+
 	// Disconnect and verify session persists in memory with accumulated message
 	conn.Close()
 	time.Sleep(50 * time.Millisecond)

@@ -77,11 +77,13 @@ export function createInitialStreamState(
   };
 }
 
+const INTERACTIVE_UI_METHODS = new Set(["confirm", "select", "input", "editor"]);
+
 function normalizePendingUI(
   request: ExtensionUIRequest | null | undefined,
 ): ExtensionUIRequest | null {
   if (!request) return null;
-  if (request.method === "notify") return null;
+  if (!INTERACTIVE_UI_METHODS.has(request.method)) return null;
   return request;
 }
 

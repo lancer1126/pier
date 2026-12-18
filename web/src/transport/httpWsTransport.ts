@@ -52,6 +52,7 @@ export class HttpWsTransport implements AgentTransport {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempt = 0;
+  private reqSeq = 0;
   private readonly subscriptions = new Set<string>();
 
   private status: ConnectionStatus = "disconnected";
@@ -336,7 +337,7 @@ export class HttpWsTransport implements AgentTransport {
       this.setStatus("connected");
       this.startKeepalive();
       for (const sessionId of this.subscriptions) {
-        this.sendRaw({ type: "subscribe", sessionId });
+        this.sendRaw(this.withReqId({ type: "subscribe", sessionId }));
       }
     };
 
@@ -415,16 +416,22 @@ export class HttpWsTransport implements AgentTransport {
     for (const handler of this.eventHandlers) handler(event);
   }
 
+  private withReqId(frame: ClientFrame): ClientFrame {
+    if (frame.type === "ping" || frame.reqId) return frame;
+    this.reqSeq += 1;
+    return { ...frame, reqId: `req_${this.reqSeq}` };
+  }
+
   /* ----------------------------- commands ----------------------------- */
 
   subscribe(sessionId: string): void {
     this.subscriptions.add(sessionId);
-    this.sendRaw({ type: "subscribe", sessionId });
+    this.sendRaw(this.withReqId({ type: "subscribe", sessionId }));
   }
 
   unsubscribe(sessionId: string): void {
     this.subscriptions.delete(sessionId);
-    this.sendRaw({ type: "unsubscribe", sessionId });
+    this.sendRaw(this.withReqId({ type: "unsubscribe", sessionId }));
   }
 
   sendCommand(command: ClientFrame): void {
@@ -432,7 +439,7 @@ export class HttpWsTransport implements AgentTransport {
     if (command.type === "unsubscribe") {
       this.subscriptions.delete(command.sessionId);
     }
-    this.sendRaw(command);
+    this.sendRaw(this.withReqId(command));
   }
 
   prompt(

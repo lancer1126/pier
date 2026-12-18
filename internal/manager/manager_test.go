@@ -141,6 +141,18 @@ func TestManagerDeduplicationSnapshotAndIdleReap(t *testing.T) {
 		t.Fatalf("expected deduplicated session id, got %s vs %s", snap1.State.SessionID, snap2.State.SessionID)
 	}
 
+	// Subscribe before idle reap to verify process_exit is broadcast on recycle.
+	exitCh := make(chan protocol.ServerEvent, 4)
+	_, unsub, err := mgr.Subscribe(snap1.State.SessionID, func(ev protocol.ServerEvent) {
+		if ev.Type == "process_exit" {
+			exitCh <- ev
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+
 	// Running session must NOT be reaped even past IdleTimeout.
 	fp.sessions[0].mu.Lock()
 	fp.sessions[0].state.IsStreaming = true
@@ -171,6 +183,14 @@ func TestManagerDeduplicationSnapshotAndIdleReap(t *testing.T) {
 	fp.sessions[0].mu.Unlock()
 	if !closed {
 		t.Fatalf("expected reaped session runtime.Close() to be called")
+	}
+	select {
+	case ev := <-exitCh:
+		if ev.SessionID != snap1.State.SessionID {
+			t.Fatalf("unexpected process_exit sessionId: %+v", ev)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("expected process_exit broadcast before idle reap")
 	}
 }
 

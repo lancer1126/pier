@@ -216,6 +216,7 @@ func (m *Manager) CloseSession(sessionID string) error {
 	if !ok {
 		return ErrSessionNotFound
 	}
+	notifySessionClosed(ms, "session closed")
 	if ms.unsub != nil {
 		ms.unsub()
 	}
@@ -407,10 +408,29 @@ func (m *Manager) reapIdleOnce() {
 	m.mu.Unlock()
 
 	for _, ms := range toClose {
+		notifySessionClosed(ms, "session recycled after idle timeout")
 		if ms.unsub != nil {
 			ms.unsub()
 		}
 		_ = ms.runtime.Close()
+	}
+}
+
+func notifySessionClosed(ms *managedSession, reason string) {
+	ms.mu.RLock()
+	subs := make([]func(protocol.ServerEvent), 0, len(ms.subs))
+	for _, fn := range ms.subs {
+		subs = append(subs, fn)
+	}
+	ms.mu.RUnlock()
+
+	ev := protocol.ServerEvent{
+		Type:      "process_exit",
+		SessionID: ms.runtime.SessionID(),
+		Error:     reason,
+	}
+	for _, fn := range subs {
+		fn(ev)
 	}
 }
 

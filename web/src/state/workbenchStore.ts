@@ -257,6 +257,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       );
       if (existing) {
         set({ activeTabId: existing.sessionId });
+        const existingView = state.sessions[existing.sessionId];
+        if (existingView?.processExit) {
+          await get().recoverSession(existing.sessionId);
+          return;
+        }
         state.transport?.subscribe(existing.sessionId);
         return;
       }
@@ -540,7 +545,26 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       if (!event || typeof event.type !== "string") return;
       if (event.type === "pong") return;
       if (event.type === "ack" && event.ok === false) {
-        addToast("error", event.error || "命令执行失败");
+        const errMsg = event.error || "命令执行失败";
+        addToast("error", errMsg);
+        if (
+          event.sessionId &&
+          /active session not found/i.test(errMsg)
+        ) {
+          const sid = event.sessionId;
+          set((state) => {
+            const view = state.sessions[sid];
+            if (!view) return state;
+            const nextView = applyServerEvent(view, {
+              type: "process_exit",
+              sessionId: sid,
+              error: errMsg,
+            });
+            return {
+              sessions: { ...state.sessions, [sid]: nextView },
+            };
+          });
+        }
         return;
       }
       if (
@@ -600,10 +624,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                 (tab.historyId && item.id === tab.historyId) ||
                 (item.cwd === tab.cwd && !tab.sessionFile && !tab.historyId));
             if (matchesTab) {
+              const exited = event.type === "process_exit";
               return {
                 ...item,
-                isActive: true,
-                isRunning: nextStreaming,
+                isActive: !exited,
+                isRunning: exited ? false : nextStreaming,
                 title: nextView.state?.title || item.title,
               };
             }

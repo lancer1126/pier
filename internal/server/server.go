@@ -391,7 +391,7 @@ func (c *wsClient) send(ev protocol.ServerEvent) {
 }
 
 func (c *wsClient) sendAck(reqID, sessionID string, err error) {
-	if reqID == "" {
+	if reqID == "" && err == nil {
 		return
 	}
 	ok := err == nil

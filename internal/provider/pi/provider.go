@@ -662,7 +662,10 @@ func (s *Session) handleRawEvent(raw json.RawMessage) {
 
 	case "extension_ui_request":
 		req := parseExtensionUIRequest(m)
-		if req.Method != "notify" {
+		switch req.Method {
+		case "notify":
+			s.emit(protocol.ServerEvent{Type: "extension_ui_request", Request: &req})
+		case "confirm", "select", "input", "editor":
 			s.mu.Lock()
 			reqCopy := req
 			s.state.PendingExtensionUI = &reqCopy
@@ -670,8 +673,8 @@ func (s *Session) handleRawEvent(raw json.RawMessage) {
 			s.mu.Unlock()
 			s.emit(protocol.ServerEvent{Type: "extension_ui_request", Request: &req})
 			s.emit(protocol.ServerEvent{Type: "state_changed", State: &st})
-		} else {
-			s.emit(protocol.ServerEvent{Type: "extension_ui_request", Request: &req})
+		default:
+			// Ignore fire-and-forget Pi TUI/widget control methods (e.g. setWidget, setStatus, setTitle, set_editor_text).
 		}
 	}
 }

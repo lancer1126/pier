@@ -254,14 +254,20 @@ describe("HttpWsTransport", () => {
     // subscribe before and after open
     transport.subscribe("s1");
     transport.subscribe("s2");
-    expect(ws1.sentFrames()).toContainEqual({
-      type: "subscribe",
-      sessionId: "s1",
-    });
-    expect(ws1.sentFrames()).toContainEqual({
-      type: "subscribe",
-      sessionId: "s2",
-    });
+    expect(ws1.sentFrames()).toContainEqual(
+      expect.objectContaining({
+        type: "subscribe",
+        sessionId: "s1",
+        reqId: expect.stringMatching(/^req_\d+$/),
+      }),
+    );
+    expect(ws1.sentFrames()).toContainEqual(
+      expect.objectContaining({
+        type: "subscribe",
+        sessionId: "s2",
+        reqId: expect.stringMatching(/^req_\d+$/),
+      }),
+    );
 
     // server events reach handlers
     ws1.simulateMessage({ type: "state_changed", sessionId: "s1" });
@@ -282,40 +288,57 @@ describe("HttpWsTransport", () => {
       confirmed: true,
     });
     const frames = ws1.sentFrames();
-    expect(frames).toContainEqual({
-      type: "prompt",
-      sessionId: "s1",
-      message: "hello",
-      images: [{ data: "abc", mimeType: "image/png", name: "a.png" }],
-    });
-    expect(frames).toContainEqual({
-      type: "steer",
-      sessionId: "s1",
-      message: "wait",
-    });
-    expect(frames).toContainEqual({ type: "abort", sessionId: "s1" });
-    expect(frames).toContainEqual({
-      type: "compact",
-      sessionId: "s1",
-      customInstructions: "keep decisions",
-    });
-    expect(frames).toContainEqual({
-      type: "set_model",
-      sessionId: "s1",
-      provider: "anthropic",
-      modelId: "claude",
-    });
-    expect(frames).toContainEqual({
-      type: "set_thinking_level",
-      sessionId: "s1",
-      level: "high",
-    });
-    expect(frames).toContainEqual({
-      type: "extension_ui_response",
-      sessionId: "s1",
-      id: "ui-1",
-      confirmed: true,
-    });
+    const withReq = (obj: Record<string, unknown>) =>
+      expect.objectContaining({
+        ...obj,
+        reqId: expect.stringMatching(/^req_\d+$/),
+      });
+    expect(frames).toContainEqual(
+      withReq({
+        type: "prompt",
+        sessionId: "s1",
+        message: "hello",
+        images: [{ data: "abc", mimeType: "image/png", name: "a.png" }],
+      }),
+    );
+    expect(frames).toContainEqual(
+      withReq({
+        type: "steer",
+        sessionId: "s1",
+        message: "wait",
+      }),
+    );
+    expect(frames).toContainEqual(withReq({ type: "abort", sessionId: "s1" }));
+    expect(frames).toContainEqual(
+      withReq({
+        type: "compact",
+        sessionId: "s1",
+        customInstructions: "keep decisions",
+      }),
+    );
+    expect(frames).toContainEqual(
+      withReq({
+        type: "set_model",
+        sessionId: "s1",
+        provider: "anthropic",
+        modelId: "claude",
+      }),
+    );
+    expect(frames).toContainEqual(
+      withReq({
+        type: "set_thinking_level",
+        sessionId: "s1",
+        level: "high",
+      }),
+    );
+    expect(frames).toContainEqual(
+      withReq({
+        type: "extension_ui_response",
+        sessionId: "s1",
+        id: "ui-1",
+        confirmed: true,
+      }),
+    );
 
     // keepalive ping is sent periodically
     await waitFor(() =>
@@ -330,34 +353,44 @@ describe("HttpWsTransport", () => {
     ws2.simulateOpen();
     await waitFor(() => ws2.sentFrames().length >= 2);
     const resubscribed = ws2.sentFrames();
-    expect(resubscribed).toContainEqual({
-      type: "subscribe",
-      sessionId: "s1",
-    });
-    expect(resubscribed).toContainEqual({
-      type: "subscribe",
-      sessionId: "s2",
-    });
+    expect(resubscribed).toContainEqual(
+      withReq({
+        type: "subscribe",
+        sessionId: "s1",
+      }),
+    );
+    expect(resubscribed).toContainEqual(
+      withReq({
+        type: "subscribe",
+        sessionId: "s2",
+      }),
+    );
 
     // unsubscribing removes session from future re-subscriptions
     transport.unsubscribe("s1");
-    expect(ws2.sentFrames()).toContainEqual({
-      type: "unsubscribe",
-      sessionId: "s1",
-    });
+    expect(ws2.sentFrames()).toContainEqual(
+      withReq({
+        type: "unsubscribe",
+        sessionId: "s1",
+      }),
+    );
     ws2.simulateClose();
     await waitFor(() => MockWebSocket.instances.length === 3);
     const ws3 = MockWebSocket.instances[2];
     ws3.simulateOpen();
     await waitFor(() => ws3.sentFrames().length >= 1);
-    expect(ws3.sentFrames()).not.toContainEqual({
-      type: "subscribe",
-      sessionId: "s1",
-    });
-    expect(ws3.sentFrames()).toContainEqual({
-      type: "subscribe",
-      sessionId: "s2",
-    });
+    expect(ws3.sentFrames()).not.toContainEqual(
+      expect.objectContaining({
+        type: "subscribe",
+        sessionId: "s1",
+      }),
+    );
+    expect(ws3.sentFrames()).toContainEqual(
+      withReq({
+        type: "subscribe",
+        sessionId: "s2",
+      }),
+    );
 
     transport.dispose();
     expect(transport.getConnectionStatus()).toBe("disconnected");

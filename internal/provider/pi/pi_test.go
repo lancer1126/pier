@@ -194,6 +194,8 @@ for raw in sys.stdin:
     elif t == "prompt":
         print(json.dumps({"type": "agent_start"}), flush=True)
         print(json.dumps({"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "Proceed?"}), flush=True)
+        print(json.dumps({"type": "extension_ui_request", "id": "ui-w1", "method": "setWidget", "widgetKey": "web-activity", "widgetLines": ["searching"]}), flush=True)
+        print(json.dumps({"type": "extension_ui_request", "id": "ui-s1", "method": "setStatus", "statusKey": "net", "statusText": "ok"}), flush=True)
         print(json.dumps({"type": "message_start", "message": {"role": "assistant", "content": []}}), flush=True)
         print(json.dumps({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Hello!"}}), flush=True)
         print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hello!"}]}}), flush=True)
@@ -240,6 +242,12 @@ for raw in sys.stdin:
 	// 1. Model is text-only: image must be written to disk and appended as [Image available at: ...]
 	if err := sess.Prompt(ctx, "inspect this", []protocol.ImageAttachment{{Data: imgPayload, MimeType: "image/png"}}); err != nil {
 		t.Fatalf("Prompt with fallback image failed: %v", err)
+	}
+
+	// Verify fire-and-forget setWidget/setStatus did NOT overwrite the pending confirm UI.
+	pending := sess.State().PendingExtensionUI
+	if pending == nil || pending.ID != "ui-1" || pending.Method != "confirm" {
+		t.Fatalf("expected PendingExtensionUI to stay ui-1/confirm, got %+v", pending)
 	}
 
 	// Respond to extension UI confirm
@@ -303,8 +311,13 @@ for raw in sys.stdin:
 		if ev.Type == "message_delta" && ev.DeltaType == "text_delta" && ev.Delta == "Hello!" {
 			sawDelta = true
 		}
-		if ev.Type == "extension_ui_request" && ev.Request != nil && ev.Request.ID == "ui-1" {
-			sawExtReq = true
+		if ev.Type == "extension_ui_request" && ev.Request != nil {
+			if ev.Request.Method == "setWidget" || ev.Request.Method == "setStatus" {
+				t.Fatalf("unexpected fire-and-forget extension_ui_request emitted: %+v", ev.Request)
+			}
+			if ev.Request.ID == "ui-1" {
+				sawExtReq = true
+			}
 		}
 	}
 	if !sawDelta || !sawExtReq {
