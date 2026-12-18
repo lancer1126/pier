@@ -189,14 +189,14 @@ export function WorkspacePicker() {
         role="dialog"
         aria-modal="true"
         aria-label="选择工作区目录"
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-pop"
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
           <div className="text-sm font-semibold text-ink">选择工作区目录</div>
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-ink"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
             aria-label="关闭"
           >
             <X className="h-4 w-4" />
@@ -204,7 +204,7 @@ export function WorkspacePicker() {
         </div>
 
         {/* 环境切换器：宿主机 / WSL 发行版 */}
-        <div className="shrink-0 border-b border-line/70 bg-canvas/50 px-4 py-2.5">
+        <div className="shrink-0 border-b border-line/70 bg-subtle/60 px-4 py-2.5">
           <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-faint">
             <span>运行环境</span>
             <span className="normal-case font-normal">
@@ -219,10 +219,10 @@ export function WorkspacePicker() {
                   key={env.id}
                   type="button"
                   onClick={() => handleSwitchEnv(env.id)}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors duration-150 ${
                     active
-                      ? "border-accent bg-accent-soft font-medium text-accent"
-                      : "border-line bg-panel text-muted hover:bg-elevated hover:text-ink"
+                      ? "border-line-strong bg-active font-medium text-ink"
+                      : "border-line bg-canvas text-muted hover:bg-hover hover:text-ink"
                   }`}
                 >
                   {env.kind === "wsl" ? (
@@ -250,7 +250,7 @@ export function WorkspacePicker() {
                     type="button"
                     onClick={() => void load(path)}
                     title={path}
-                    className="max-w-full truncate rounded-md border border-line bg-elevated/50 px-2 py-1 font-mono text-[11px] text-muted transition hover:border-accent/40 hover:text-ink"
+                    className="max-w-full truncate rounded-full border border-line bg-subtle px-2.5 py-1 font-mono text-[11px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
                   >
                     {basename(path)}
                   </button>
@@ -318,7 +318,7 @@ export function WorkspacePicker() {
                     key={entry.path}
                     type="button"
                     onClick={() => void load(entry.path)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-elevated/60"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-hover"
                   >
                     {entry.isGit ? (
                       <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-accent" />
@@ -358,7 +358,7 @@ export function WorkspacePicker() {
               type="button"
               onClick={() => setOpen(false)}
               disabled={submitting}
-              className="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition hover:bg-elevated hover:text-ink disabled:opacity-50"
+              className="rounded-full border border-line px-3.5 py-1.5 text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink disabled:opacity-50"
             >
               取消
             </button>
@@ -366,7 +366,7 @@ export function WorkspacePicker() {
               type="button"
               onClick={() => void confirm()}
               disabled={!currentPath || isSpecialDriveRoot || loading || submitting}
-              className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-full bg-ink px-4 py-1.5 text-xs font-medium text-canvas transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

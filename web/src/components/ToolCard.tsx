@@ -103,7 +103,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
   let title: ReactNode;
   if (name === "read") {
     title = (
-      <span className="block truncate font-mono text-[12px]">
+      <span className="block truncate font-mono text-[12px] text-ink/85">
         {path}
         {readRange ? (
           <span className="ml-2 text-[11px] text-faint">{readRange}</span>
@@ -113,7 +113,9 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
   } else if (name === "edit") {
     title = (
       <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-mono text-[12px]">{path}</span>
+        <span className="truncate font-mono text-[12px] text-ink/85">
+          {path}
+        </span>
         {editDiff ? (
           <span className="shrink-0 font-mono text-[11px]">
             <span className="text-emerald-600 dark:text-emerald-400">
@@ -128,7 +130,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
     );
   } else if (name === "bash") {
     title = (
-      <span className="block truncate font-mono text-[12px]">
+      <span className="block truncate font-mono text-[12px] text-ink/85">
         <span className="mr-1.5 text-faint">$</span>
         {command || path || summarizeToolArgs(tool.toolName, tool.args)}
       </span>
@@ -137,7 +139,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
     const summary = summarizeToolArgs(tool.toolName, tool.args);
     title = (
       <span className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 font-mono text-[12px] font-medium">
+        <span className="shrink-0 font-mono text-[12px] font-medium text-ink/85">
           {tool.toolName || "tool"}
         </span>
         {summary ? (
@@ -151,17 +153,17 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
 
   return (
     <div
-      className={`my-2 overflow-hidden rounded-lg border bg-panel/70 ${
-        error ? "border-danger/50" : "border-line"
+      className={`my-2 overflow-hidden rounded-xl border bg-subtle/60 ${
+        error ? "border-danger/45" : "border-line"
       }`}
     >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted transition hover:bg-elevated/60"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
       >
         <ChevronRight
-          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+          className={`h-3.5 w-3.5 shrink-0 text-faint transition-transform ${
             open ? "rotate-90" : ""
           }`}
         />
@@ -181,7 +183,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
               running
             </span>
           ) : error ? (
-            <span className="flex shrink-0 items-center gap-1 rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 font-mono text-[10px] text-danger">
+            <span className="flex shrink-0 items-center gap-1 rounded-md border border-danger/35 bg-danger/10 px-1.5 py-0.5 font-mono text-[10px] text-danger">
               <AlertTriangle className="h-3 w-3" />
               {exitCode !== undefined && exitCode !== null
                 ? `exit ${exitCode}`
@@ -189,10 +191,10 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
             </span>
           ) : (
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+              className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${
                 exitCode === 0 || exitCode === undefined
-                  ? "border-success/40 bg-success/10 text-success"
-                  : "border-danger/40 bg-danger/10 text-danger"
+                  ? "border-success/35 bg-success/10 text-success"
+                  : "border-danger/35 bg-danger/10 text-danger"
               }`}
             >
               {exitCode !== undefined && exitCode !== null
@@ -203,50 +205,48 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
         ) : running ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-warning" />
         ) : error ? (
-          <span className="shrink-0 rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[10px] text-danger">
+          <span className="shrink-0 rounded-md border border-danger/35 bg-danger/10 px-1.5 py-0.5 text-[10px] text-danger">
             错误
           </span>
         ) : null}
       </button>
 
       {open ? (
-        <div className="border-t border-line/80">
+        <div className="border-t border-line/80 bg-subtle">
           {name === "read" ? (
-            <pre className="max-h-[420px] overflow-auto bg-elevated/30 p-3 font-mono text-[12px] leading-5 text-ink/90">
+            <pre className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-5 text-ink/90">
               {outputText || (running ? "读取中…" : "（无内容）")}
             </pre>
           ) : name === "edit" ? (
-            <div>
+            <div className="bg-canvas/70">
               {editDiff && editDiff.lines.length > 0 ? (
                 <DiffView diff={editDiff} />
               ) : outputText ? (
-                <pre className="max-h-[360px] overflow-auto bg-elevated/30 p-3 font-mono text-[12px] leading-5 text-ink/90">
+                <pre className="max-h-[360px] overflow-auto px-3.5 py-3 font-mono text-[12px] leading-5 text-ink/90">
                   {outputText}
                 </pre>
               ) : (
-                <pre className="max-h-[260px] overflow-auto bg-elevated/30 p-3 font-mono text-[11px] leading-5 text-muted">
+                <pre className="max-h-[260px] overflow-auto px-3.5 py-3 font-mono text-[11px] leading-5 text-muted">
                   {pretty(tool.args) || "（无参数）"}
                 </pre>
               )}
             </div>
           ) : name === "bash" ? (
-            <div className="bg-[#0f1014] text-zinc-100">
-              <pre className="max-h-80 overflow-auto p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap break-words">
-                {outputText ||
-                  (running ? (
-                    <span className="text-zinc-500">等待输出…</span>
-                  ) : (
-                    <span className="text-zinc-500">（无输出）</span>
-                  ))}
-              </pre>
-            </div>
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-3.5 py-3 font-mono text-[12px] leading-5 text-ink/90">
+              {outputText ||
+                (running ? (
+                  <span className="text-faint">等待输出…</span>
+                ) : (
+                  <span className="text-faint">（无输出）</span>
+                ))}
+            </pre>
           ) : (
             <div className="space-y-2 p-3">
               <div>
                 <div className="mb-1 text-[10px] uppercase tracking-wider text-faint">
                   参数
                 </div>
-                <pre className="max-h-48 overflow-auto rounded-md border border-line/70 bg-elevated/40 p-2 font-mono text-[11px] leading-5 text-ink/85">
+                <pre className="max-h-48 overflow-auto rounded-lg border border-line/80 bg-canvas/70 p-2.5 font-mono text-[11px] leading-5 text-ink/85">
                   {pretty(tool.args) || "（无参数）"}
                 </pre>
               </div>
@@ -255,10 +255,10 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
                   结果
                 </div>
                 <pre
-                  className={`max-h-64 overflow-auto rounded-md border p-2 font-mono text-[11px] leading-5 whitespace-pre-wrap break-words ${
+                  className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border p-2.5 font-mono text-[11px] leading-5 ${
                     error
                       ? "border-danger/40 bg-danger/5 text-danger"
-                      : "border-line/70 bg-elevated/40 text-ink/85"
+                      : "border-line/80 bg-canvas/70 text-ink/85"
                   }`}
                 >
                   {outputText || (running ? "运行中…" : "（无结果）")}

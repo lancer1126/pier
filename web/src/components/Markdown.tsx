@@ -25,31 +25,29 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-line bg-[#0f1014] text-zinc-100 shadow-soft">
-      <div className="flex h-8 items-center justify-between border-b border-white/10 bg-white/[0.03] px-3">
-        <span className="font-mono text-[11px] lowercase text-zinc-400">
+    <div className="my-3 overflow-hidden rounded-xl border border-line bg-subtle text-ink">
+      <div className="flex h-8 items-center justify-between border-b border-line/80 px-3">
+        <span className="font-mono text-[11.5px] lowercase text-muted">
           {language || "text"}
         </span>
         <button
           type="button"
           onClick={onCopy}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+          title={copied ? "已复制" : "复制代码"}
           aria-label="复制代码"
+          className="flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
         >
           {copied ? (
             <>
-              <Check className="h-3 w-3" />
-              已复制
+              <Check className="h-3.5 w-3.5 text-success" />
+              <span className="text-[11px] text-success">已复制</span>
             </>
           ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              复制
-            </>
+            <Copy className="h-3.5 w-3.5" />
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-5">
+      <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-ink">
         <code>{code}</code>
       </pre>
     </div>

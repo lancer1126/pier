@@ -200,7 +200,7 @@ export function CommandPalette() {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-xl border border-line bg-elevated shadow-pop">
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-canvas shadow-pop">
         <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-faint" />
           <input
@@ -214,7 +214,7 @@ export function CommandPalette() {
             placeholder="搜索会话或执行操作…"
             className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint"
           />
-          <kbd className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] text-faint">
+          <kbd className="rounded border border-line bg-subtle px-1.5 py-0.5 text-[10px] text-faint">
             Esc
           </kbd>
         </div>
@@ -237,13 +237,13 @@ export function CommandPalette() {
                   data-active={active ? "true" : "false"}
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => runItem(item)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
-                    active ? "bg-accent-soft text-ink" : "text-muted hover:bg-panel"
+                  className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 ${
+                    active ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"
                   }`}
                 >
                   <span
                     className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line/70 ${
-                      active ? "text-accent" : "text-faint"
+                      active ? "bg-canvas text-ink" : "text-faint"
                     }`}
                   >
                     {item.icon}
@@ -267,7 +267,7 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-line bg-panel/60 px-3.5 py-2 text-[10px] text-faint">
+        <div className="flex items-center justify-between border-t border-line bg-subtle/60 px-3.5 py-2 text-[10px] text-faint">
           <span className="flex items-center gap-2">
             <Folder className="h-3 w-3" />
             共 {filtered.length} 项

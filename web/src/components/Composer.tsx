@@ -8,12 +8,11 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  AtSign,
+  ArrowUp,
   CornerDownRight,
   FileText,
-  ImagePlus,
   Loader2,
-  Send,
+  Plus,
   Square,
   Terminal,
   X,
@@ -21,9 +20,8 @@ import {
 import type { ImageAttachment, SlashCommand } from "../types/protocol";
 import { BUILTIN_COMMANDS } from "../lib/constants";
 import { useWorkbenchStore } from "../state/workbenchStore";
-import { ModelSelector } from "./ModelSelector";
-import { ThinkingSelector } from "./ThinkingSelector";
 import { ContextUsage } from "./ContextUsage";
+import { ModelThinkingPicker } from "./ModelThinkingPicker";
 
 interface PendingImage {
   data: string;
@@ -108,7 +106,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(200, Math.max(42, el.scrollHeight))}px`;
   }, [text]);
 
   useEffect(() => {
@@ -281,10 +279,12 @@ export function Composer({ sessionId }: { sessionId: string }) {
       ) {
         event.preventDefault();
         if (popupMode === "mention") {
-          const selected = mentionFiles[Math.min(mentionIndex, popupLength - 1)];
+          const selected =
+            mentionFiles[Math.min(mentionIndex, popupLength - 1)];
           if (selected) insertMention(selected);
         } else {
-          const selected = filteredSlash[Math.min(slashIndex, popupLength - 1)];
+          const selected =
+            filteredSlash[Math.min(slashIndex, popupLength - 1)];
           if (selected) insertSlash(selected);
         }
         return;
@@ -303,7 +303,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
   return (
     <div className="relative">
       {popupMode ? (
-        <div className="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border border-line bg-elevated p-1.5 shadow-pop">
+        <div className="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border border-line bg-canvas p-1.5 shadow-pop">
           {popupMode === "mention" ? (
             mentionLoading && mentionFiles.length === 0 ? (
               <div className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted">
@@ -322,10 +322,10 @@ export function Composer({ sessionId }: { sessionId: string }) {
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertMention(file)}
                   onMouseEnter={() => setMentionIndex(index)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition ${
+                  className={`flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left font-mono text-xs transition-colors duration-150 ${
                     index === Math.min(mentionIndex, mentionFiles.length - 1)
-                      ? "bg-accent-soft text-ink"
-                      : "text-muted hover:bg-panel"
+                      ? "bg-hover text-ink"
+                      : "text-muted hover:bg-hover hover:text-ink"
                   }`}
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0 text-faint" />
@@ -343,10 +343,10 @@ export function Composer({ sessionId }: { sessionId: string }) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => insertSlash(command)}
                 onMouseEnter={() => setSlashIndex(index)}
-                className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                className={`flex w-full items-start gap-2 rounded-[10px] px-2.5 py-1.5 text-left transition-colors duration-150 ${
                   index === Math.min(slashIndex, filteredSlash.length - 1)
-                    ? "bg-accent-soft text-ink"
-                    : "text-muted hover:bg-panel"
+                    ? "bg-hover text-ink"
+                    : "text-muted hover:bg-hover hover:text-ink"
                 }`}
               >
                 <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-faint" />
@@ -374,13 +374,13 @@ export function Composer({ sessionId }: { sessionId: string }) {
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-line bg-panel shadow-soft transition focus-within:border-line-strong">
+      <div className="rounded-[18px] border border-line bg-canvas shadow-composer transition focus-within:border-line-strong">
         {images.length > 0 ? (
-          <div className="flex flex-wrap gap-2 border-b border-line/60 px-3 pt-3 pb-2">
+          <div className="flex flex-wrap gap-2 border-b border-line/60 px-3.5 pb-2 pt-3">
             {images.map((img, index) => (
               <div
                 key={`${img.name ?? "image"}-${index}`}
-                className="group relative h-14 w-14 overflow-hidden rounded-lg border border-line bg-canvas"
+                className="group relative h-14 w-14 overflow-hidden rounded-xl border border-line bg-subtle"
                 title={img.name}
               >
                 <img
@@ -424,21 +424,21 @@ export function Composer({ sessionId }: { sessionId: string }) {
           placeholder={
             isStreaming
               ? "输入内容以插话（Enter 发送，Shift+Enter 换行）…"
-              : "给 Agent 发送消息… 输入 @ 引用文件，/ 调用命令"
+              : "输入任何问题，@ 引用文件，/ 调用命令"
           }
-          className="block max-h-[200px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm leading-6 text-ink outline-none placeholder:text-faint"
+          className="block max-h-[200px] min-h-[42px] w-full resize-none bg-transparent px-4 pb-1.5 pt-3.5 text-[14px] leading-6 text-ink outline-none placeholder:text-faint"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 pb-2 pt-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition hover:bg-elevated hover:text-ink"
-              title="上传图片"
-              aria-label="上传图片"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
+              title="添加图片附件"
+              aria-label="添加图片附件"
             >
-              <ImagePlus className="h-4 w-4" />
+              <Plus className="h-4 w-4" />
             </button>
             <input
               ref={fileInputRef}
@@ -448,54 +448,47 @@ export function Composer({ sessionId }: { sessionId: string }) {
               onChange={onFileInput}
               className="hidden"
             />
-            <span
-              className="hidden items-center gap-0.5 text-faint sm:flex"
-              title="输入 @ 引用文件 / 输入 / 调用命令"
-            >
-              <AtSign className="h-3 w-3" />
-              <span className="text-[10px]">/</span>
-            </span>
-            <ModelSelector sessionId={sessionId} state={state} />
-            <ThinkingSelector sessionId={sessionId} state={state} />
-            <ContextUsage sessionId={sessionId} state={state} />
+            <ModelThinkingPicker sessionId={sessionId} state={state} />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ContextUsage sessionId={sessionId} state={state} />
+
             {isStreaming ? (
               <button
                 type="button"
                 onClick={() => submit()}
                 disabled={!hasContent}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-warning/40 bg-warning/15 px-2.5 text-xs font-medium text-warning transition hover:bg-warning/25 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-8 items-center gap-1 rounded-full border border-line bg-subtle px-3 text-[12px] font-medium text-ink transition-colors duration-150 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35"
                 title="插话（Enter）"
               >
-                <CornerDownRight className="h-3.5 w-3.5" />
+                <CornerDownRight className="h-3 w-3" />
                 插话
               </button>
             ) : null}
+
             {busy ? (
               <button
                 type="button"
                 onClick={() => abort(sessionId)}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-danger px-2.5 text-xs font-medium text-white transition hover:bg-danger/90"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-danger text-white transition hover:scale-105 hover:opacity-90"
                 title="停止执行"
+                aria-label="停止执行"
               >
                 <Square className="h-3 w-3 fill-current" />
-                停止
               </button>
-            ) : null}
-            {!isStreaming ? (
+            ) : (
               <button
                 type="button"
                 onClick={() => submit()}
                 disabled={!hasContent || isCompacting}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-ink text-canvas transition hover:scale-105 hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:scale-100"
                 title="发送（Enter）"
+                aria-label="发送"
               >
-                <Send className="h-3.5 w-3.5" />
-                发送
+                <ArrowUp className="h-4 w-4 stroke-[2.2]" />
               </button>
-            ) : null}
+            )}
           </div>
         </div>
       </div>

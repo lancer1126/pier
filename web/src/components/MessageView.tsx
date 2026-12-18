@@ -1,13 +1,18 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
 import type { ContentPart } from "../types/protocol";
 import type { RenderMessage } from "../state/streamState";
+import { copyText } from "../lib/clipboard";
+import { compactTimestampAgo } from "../lib/format";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCard } from "./ToolCard";
 
 function UserImages({ parts }: { parts: ContentPart[] }) {
   const images = parts.filter(
-    (part): part is { type: "image"; data?: string; mimeType: string; path?: string } =>
+    (
+      part,
+    ): part is { type: "image"; data?: string; mimeType: string; path?: string } =>
       part.type === "image",
   );
   if (images.length === 0) return null;
@@ -19,12 +24,12 @@ function UserImages({ parts }: { parts: ContentPart[] }) {
             key={idx}
             src={`data:${img.mimeType};base64,${img.data}`}
             alt={img.path || `图片 ${idx + 1}`}
-            className="max-h-40 max-w-[240px] rounded-lg border border-line object-cover"
+            className="max-h-40 max-w-[240px] rounded-xl border border-line object-cover"
           />
         ) : (
           <span
             key={idx}
-            className="rounded border border-line bg-elevated px-2 py-1 font-mono text-[11px] text-muted"
+            className="rounded-md border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-muted"
           >
             {img.path || `[${img.mimeType}]`}
           </span>
@@ -34,8 +39,15 @@ function UserImages({ parts }: { parts: ContentPart[] }) {
   );
 }
 
-export function MessageView({ item }: { item: RenderMessage }) {
+export function MessageView({
+  item,
+  turnIndex,
+}: {
+  item: RenderMessage;
+  turnIndex?: number;
+}) {
   const { message, streaming, toolCalls } = item;
+  const [copied, setCopied] = useState(false);
 
   if (message.role === "user") {
     const content = message.content ?? [];
@@ -44,8 +56,11 @@ export function MessageView({ item }: { item: RenderMessage }) {
       .map((p) => p.text)
       .join("");
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[88%] rounded-xl border border-line bg-panel px-4 py-2.5 text-[14px] leading-6 text-ink shadow-soft">
+      <div
+        data-turn-index={turnIndex !== undefined ? String(turnIndex) : undefined}
+        className="flex justify-end scroll-mt-4"
+      >
+        <div className="max-w-[85%] rounded-2xl border border-line/70 bg-subtle px-4 py-2.5 text-[14px] leading-6 text-ink">
           <UserImages parts={content} />
           {text ? (
             <div className="whitespace-pre-wrap break-words">{text}</div>
@@ -89,7 +104,7 @@ export function MessageView({ item }: { item: RenderMessage }) {
   if (message.role === "custom") {
     const content = message.content ?? [];
     return (
-      <div className="rounded-lg border border-line/80 bg-panel/50 px-4 py-3">
+      <div className="rounded-xl border border-line/80 bg-subtle/50 px-4 py-3">
         {content.map((part, index) => {
           if (part.type === "text") {
             return <Markdown key={index} content={part.text} />;
@@ -107,16 +122,18 @@ export function MessageView({ item }: { item: RenderMessage }) {
   const content = message.content ?? [];
   let toolIdx = 0;
   const nodes: ReactNode[] = [];
+  const plainTextChunks: string[] = [];
 
   content.forEach((part, index) => {
     const isLast = index === content.length - 1;
     if (part.type === "text") {
       if (part.text) {
+        plainTextChunks.push(part.text);
         nodes.push(
           <div key={`text-${index}`}>
             <Markdown content={part.text} />
             {streaming && isLast ? (
-              <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-accent align-baseline" />
+              <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-ink/70 align-baseline" />
             ) : null}
           </div>,
         );
@@ -139,14 +156,16 @@ export function MessageView({ item }: { item: RenderMessage }) {
               : undefined
           }
           alt={part.path || "图片"}
-          className="my-2 max-h-56 rounded-lg border border-line"
+          className="my-2 max-h-56 rounded-xl border border-line"
         />,
       );
     } else if (part.type === "toolCall") {
       const tool = toolCalls[toolIdx];
       toolIdx += 1;
       if (tool) {
-        nodes.push(<ToolCard key={`tool-${tool.toolCallId}-${index}`} tool={tool} />);
+        nodes.push(
+          <ToolCard key={`tool-${tool.toolCallId}-${index}`} tool={tool} />,
+        );
       }
     }
   });
@@ -158,25 +177,59 @@ export function MessageView({ item }: { item: RenderMessage }) {
         className="flex items-center gap-2 py-1 text-xs text-muted"
       >
         <span className="flex gap-1">
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent [animation-delay:-0.2s]" />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent [animation-delay:-0.1s]" />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent" />
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:-0.2s]" />
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:-0.1s]" />
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
         </span>
         正在生成…
       </div>,
     );
   }
 
+  const fullText = plainTextChunks.join("\n\n").trim();
+  const timeAgo = compactTimestampAgo(message.timestamp);
+  const showFooter = !streaming && (fullText.length > 0 || !!timeAgo);
+
+  const onCopyReply = async () => {
+    if (!fullText) return;
+    const ok = await copyText(fullText);
+    if (!ok) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       {nodes}
       {message.errorMessage ? (
-        <div className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="mt-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2 text-xs text-danger">
           {message.errorMessage}
         </div>
       ) : null}
       {message.stopReason === "aborted" && !message.errorMessage ? (
         <div className="text-[11px] text-faint">已中断</div>
+      ) : null}
+      {showFooter ? (
+        <div className="flex items-center gap-2.5 pt-1 text-faint">
+          {fullText ? (
+            <button
+              type="button"
+              onClick={onCopyReply}
+              title={copied ? "已复制" : "复制回复"}
+              aria-label="复制回复"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-success" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+          ) : null}
+          {timeAgo ? (
+            <span className="text-[11px] text-faint">{timeAgo}</span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

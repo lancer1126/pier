@@ -14,10 +14,10 @@ export function SessionPane({ tab }: { tab: TabInfo }) {
       : null);
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
+    <main className="flex min-h-0 flex-1 flex-col bg-canvas">
       <ChatView sessionId={tab.sessionId} />
-      <div className="shrink-0 border-t border-line bg-canvas/95">
-        <div className="mx-auto w-full max-w-[820px] px-4 py-3 sm:px-6">
+      <div className="shrink-0 bg-canvas px-4 pb-4 pt-1 sm:px-6">
+        <div className="mx-auto w-full max-w-[740px]">
           {pendingRequest ? (
             <ExtensionUIPanel
               sessionId={tab.sessionId}

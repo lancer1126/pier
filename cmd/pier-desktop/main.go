@@ -47,15 +47,24 @@ func main() {
 	}
 	defer cleanup()
 
+	mygo.BindWindowControls()
+
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "pier",
-			Width:     1280,
-			Height:    840,
-			MinWidth:  800,
-			MinHeight: 560,
-			URL:       targetURL,
-			StateKey:  "pier-main",
+			Title:             "pier",
+			Width:             1280,
+			Height:            840,
+			MinWidth:          800,
+			MinHeight:         560,
+			URL:               targetURL,
+			StateKey:          "pier-main",
+			TitleBarStyle:     mygo.TitleBarHidden,
+			HideWindowButtons: true,
+			TitleBarHeight:    42,
+			BackgroundColor:   "light-dark(#f7f7f8, #141518)",
+			Page: mygo.PageOptions{
+				TrustedOrigins: []string{targetURL},
+			},
 		})
 		if win != nil {
 			if pg := win.Page(); pg != nil {

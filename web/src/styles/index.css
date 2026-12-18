@@ -4,17 +4,21 @@
 
 :root {
   color-scheme: light;
-  --pier-canvas: 250 250 249;
-  --pier-sidebar: 244 244 242;
+  --pier-shell: 247 247 248;
+  --pier-sidebar: 247 247 248;
+  --pier-canvas: 255 255 255;
   --pier-panel: 255 255 255;
-  --pier-elevated: 255 255 255;
-  --pier-line: 229 229 226;
-  --pier-line-strong: 209 209 204;
-  --pier-ink: 24 24 27;
-  --pier-muted: 110 110 120;
-  --pier-faint: 160 160 170;
-  --pier-accent: 88 95 232;
-  --pier-accent-soft: 235 236 255;
+  --pier-subtle: 245 246 248;
+  --pier-elevated: 241 242 245;
+  --pier-hover: 235 237 240;
+  --pier-active: 228 230 235;
+  --pier-line: 232 234 237;
+  --pier-line-strong: 208 212 218;
+  --pier-ink: 24 25 28;
+  --pier-muted: 95 99 104;
+  --pier-faint: 142 147 156;
+  --pier-accent: 79 91 213;
+  --pier-accent-soft: 238 240 253;
   --pier-success: 22 163 74;
   --pier-warning: 202 138 4;
   --pier-danger: 220 38 38;
@@ -22,17 +26,21 @@
 
 :root.dark {
   color-scheme: dark;
-  --pier-canvas: 17 17 19;
-  --pier-sidebar: 21 21 24;
-  --pier-panel: 25 25 28;
-  --pier-elevated: 32 32 36;
-  --pier-line: 43 43 49;
-  --pier-line-strong: 62 62 70;
-  --pier-ink: 240 240 244;
-  --pier-muted: 152 152 164;
-  --pier-faint: 104 104 116;
+  --pier-shell: 20 21 24;
+  --pier-sidebar: 20 21 24;
+  --pier-canvas: 27 28 32;
+  --pier-panel: 31 32 37;
+  --pier-subtle: 36 38 44;
+  --pier-elevated: 42 44 51;
+  --pier-hover: 44 46 54;
+  --pier-active: 52 55 64;
+  --pier-line: 45 47 54;
+  --pier-line-strong: 66 69 79;
+  --pier-ink: 238 240 244;
+  --pier-muted: 154 159 170;
+  --pier-faint: 106 111 122;
   --pier-accent: 132 142 250;
-  --pier-accent-soft: 37 39 66;
+  --pier-accent-soft: 38 41 66;
   --pier-success: 52 211 153;
   --pier-warning: 245 158 11;
   --pier-danger: 248 113 113;
@@ -47,7 +55,7 @@
 
   body {
     margin: 0;
-    background-color: rgb(var(--pier-canvas));
+    background-color: rgb(var(--pier-shell));
     color: rgb(var(--pier-ink));
     font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont,
       "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -62,18 +70,28 @@
     font: inherit;
   }
 
+  button:not(:disabled),
+  a[href],
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(var(--pier-line-strong) / 0.7) transparent;
+    scrollbar-color: rgb(var(--pier-line-strong) / 0.55) transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: rgb(var(--pier-line-strong) / 0.65);
+    background-color: rgb(var(--pier-line-strong) / 0.55);
     border-radius: 999px;
   }
 
@@ -89,13 +107,22 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+  .app-drag {
+    --app-region: drag;
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  .app-no-drag {
+    --app-region: no-drag;
+    -webkit-app-region: no-drag;
+  }
 }
 
 /* Markdown content -------------------------------------------------- */
 
 .markdown-body {
   font-size: 14px;
-  line-height: 1.68;
+  line-height: 1.72;
   color: rgb(var(--pier-ink));
   word-break: break-word;
 }
@@ -109,27 +136,27 @@
 }
 
 .markdown-body p {
-  margin: 0.6em 0;
+  margin: 0.65em 0;
 }
 
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  margin: 1.1em 0 0.5em;
+  margin: 1.15em 0 0.5em;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   color: rgb(var(--pier-ink));
 }
 
 .markdown-body h1 {
-  font-size: 1.35em;
+  font-size: 1.3em;
 }
 .markdown-body h2 {
-  font-size: 1.2em;
+  font-size: 1.15em;
 }
 .markdown-body h3 {
-  font-size: 1.08em;
+  font-size: 1.05em;
 }
 .markdown-body h4 {
   font-size: 1em;
@@ -139,12 +166,17 @@
   color: rgb(var(--pier-accent));
   text-decoration: underline;
   text-underline-offset: 2px;
+  transition: opacity 150ms ease;
+}
+
+.markdown-body a:hover {
+  opacity: 0.75;
 }
 
 .markdown-body ul,
 .markdown-body ol {
   margin: 0.55em 0;
-  padding-left: 1.5em;
+  padding-left: 1.4em;
 }
 
 .markdown-body ul {
@@ -156,52 +188,37 @@
 }
 
 .markdown-body li {
-  margin: 0.22em 0;
-}
-
-.markdown-body li > p {
-  margin: 0.25em 0;
+  margin: 0.28em 0;
 }
 
 .markdown-body blockquote {
-  margin: 0.7em 0;
-  padding: 0.1em 0 0.1em 0.9em;
+  margin: 0.75em 0;
+  padding: 0.2em 0 0.2em 0.9em;
   border-left: 2px solid rgb(var(--pier-line-strong));
   color: rgb(var(--pier-muted));
 }
 
+.markdown-body :not(pre) > code {
+  border-radius: 5px;
+  background-color: rgb(var(--pier-subtle));
+  border: 1px solid rgb(var(--pier-line));
+  padding: 0.1em 0.38em;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.87em;
+  color: rgb(var(--pier-ink));
+}
+
 .markdown-body hr {
-  margin: 1em 0;
+  margin: 1.2em 0;
   border: 0;
   border-top: 1px solid rgb(var(--pier-line));
-}
-
-.markdown-body code {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
-    monospace;
-  font-size: 0.87em;
-  padding: 0.14em 0.36em;
-  border-radius: 5px;
-  background-color: rgb(var(--pier-elevated));
-  border: 1px solid rgb(var(--pier-line) / 0.75);
-}
-
-.markdown-body pre {
-  margin: 0;
-}
-
-.markdown-body pre code {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: inherit;
 }
 
 .markdown-body .table-wrap {
   margin: 0.8em 0;
   overflow-x: auto;
   border: 1px solid rgb(var(--pier-line));
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .markdown-body table {
@@ -212,26 +229,16 @@
 
 .markdown-body th,
 .markdown-body td {
-  padding: 7px 10px;
   border-bottom: 1px solid rgb(var(--pier-line));
+  padding: 0.5em 0.75em;
   text-align: left;
 }
 
 .markdown-body th {
+  background-color: rgb(var(--pier-subtle));
   font-weight: 600;
-  background-color: rgb(var(--pier-elevated) / 0.6);
 }
 
 .markdown-body tr:last-child td {
   border-bottom: 0;
-}
-
-.markdown-body input[type="checkbox"] {
-  margin-right: 0.4em;
-  vertical-align: middle;
-}
-
-.markdown-body img {
-  max-width: 100%;
-  border-radius: 8px;
 }

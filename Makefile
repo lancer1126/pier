@@ -18,6 +18,7 @@ dev:
 	  wait
 
 web:
+	rm -rf internal/server/webdist/assets internal/server/webdist/index.html
 	cd web && pnpm build
 
 daemon:

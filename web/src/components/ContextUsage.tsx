@@ -1,8 +1,52 @@
 import { useEffect, useRef, useState } from "react";
-import { Gauge } from "lucide-react";
 import type { ActiveSessionState } from "../types/protocol";
 import { clamp, formatTokens } from "../lib/format";
 import { useWorkbenchStore } from "../state/workbenchStore";
+
+function UsageRing({ pct }: { pct: number | null }) {
+  const radius = 5.2;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = pct !== null ? clamp(pct, 0, 100) / 100 : 0;
+  const dashOffset = circumference * (1 - ratio);
+  const strokeClass =
+    pct !== null && pct >= 90
+      ? "text-danger"
+      : pct !== null && pct >= 70
+        ? "text-warning"
+        : "text-muted";
+
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      className="h-3.5 w-3.5 shrink-0 -rotate-90"
+    >
+      <circle
+        cx="7"
+        cy="7"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="text-line-strong/60"
+      />
+      {pct !== null ? (
+        <circle
+          cx="7"
+          cy="7"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className={strokeClass}
+        />
+      ) : null}
+    </svg>
+  );
+}
 
 export function ContextUsage({
   sessionId,
@@ -25,8 +69,15 @@ export function ContextUsage({
         setConfirmOpen(false);
       }
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmOpen(false);
+    };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [confirmOpen]);
 
   if (!state) return null;
@@ -47,51 +98,51 @@ export function ContextUsage({
   }
   const pct = percent !== null ? clamp(percent, 0, 100) : null;
 
-  const label =
+  const shortLabel =
+    pct !== null
+      ? `${Math.round(pct)}%`
+      : tokens !== null
+        ? formatTokens(tokens)
+        : "上下文";
+
+  const detailLabel =
     tokens !== null && contextWindow !== null
       ? `${formatTokens(tokens)} / ${formatTokens(contextWindow)}${
-          pct !== null ? ` · ${Math.round(pct)}%` : ""
+          pct !== null ? ` (${Math.round(pct)}%)` : ""
         }`
       : pct !== null
-        ? `${Math.round(pct)}%`
-        : "上下文 —";
-
-  const barColor =
-    pct !== null && pct >= 90
-      ? "bg-danger"
-      : pct !== null && pct >= 70
-        ? "bg-warning"
-        : "bg-accent";
+        ? `已使用 ${Math.round(pct)}%`
+        : "暂无上下文用量";
 
   return (
     <div ref={containerRef} className="relative flex items-center">
       <button
         type="button"
         onClick={() => setConfirmOpen((v) => !v)}
-        title="上下文用量，点击可手动压缩"
-        className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-muted transition hover:bg-elevated hover:text-ink"
+        title={`${detailLabel} · 点击可手动压缩`}
+        aria-label="上下文用量与压缩"
+        className={`flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink ${
+          confirmOpen ? "bg-hover text-ink" : ""
+        }`}
       >
-        <Gauge className="h-3.5 w-3.5 shrink-0 text-faint" />
-        <span className="hidden h-1.5 w-14 overflow-hidden rounded-full bg-line sm:block">
-          <span
-            className={`block h-full rounded-full transition-all ${barColor}`}
-            style={{ width: `${pct !== null ? Math.min(100, pct) : 0}%` }}
-          />
-        </span>
-        <span className="font-mono text-[10.5px]">{label}</span>
+        <UsageRing pct={pct} />
+        <span className="tabular-nums">{shortLabel}</span>
       </button>
 
       {confirmOpen ? (
-        <div className="absolute bottom-full right-0 z-30 mb-2 w-56 rounded-lg border border-line bg-elevated p-3 shadow-pop">
-          <div className="text-xs font-medium text-ink">压缩当前上下文？</div>
-          <div className="mt-1 text-[11px] leading-5 text-muted">
-            将触发手动 compact，可能较慢并消耗模型生成。
+        <div className="absolute bottom-full right-0 z-40 mb-2 w-60 rounded-xl border border-line bg-canvas p-3 shadow-pop">
+          <div className="text-xs font-medium text-ink">上下文用量</div>
+          <div className="mt-1 font-mono text-[11px] text-muted">
+            {detailLabel}
           </div>
-          <div className="mt-2.5 flex justify-end gap-2">
+          <div className="mt-1.5 text-[11px] leading-5 text-faint">
+            手动执行 compact 将总结历史对话以释放上下文空间。
+          </div>
+          <div className="mt-3 flex justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setConfirmOpen(false)}
-              className="rounded-md border border-line px-2 py-1 text-[11px] text-muted transition hover:bg-panel hover:text-ink"
+              className="rounded-full border border-line px-3 py-1 text-[11px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
             >
               取消
             </button>
@@ -101,9 +152,9 @@ export function ContextUsage({
                 compact(sessionId);
                 setConfirmOpen(false);
               }}
-              className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-white transition hover:opacity-90"
+              className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-canvas transition hover:opacity-90"
             >
-              压缩
+              压缩上下文
             </button>
           </div>
         </div>

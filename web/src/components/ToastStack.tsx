@@ -53,7 +53,7 @@ function ToastCard({ toast }: { toast: ToastItem }) {
 
   return (
     <div
-      className={`pointer-events-auto flex w-full items-start gap-2.5 rounded-lg border border-l-2 border-line ${style.accent} bg-elevated p-3 shadow-pop`}
+      className={`pointer-events-auto flex w-full items-start gap-2.5 rounded-xl border border-l-2 border-line ${style.accent} bg-canvas p-3 shadow-pop`}
       role="status"
     >
       <span className="mt-0.5 shrink-0">{style.icon}</span>
@@ -70,7 +70,7 @@ function ToastCard({ toast }: { toast: ToastItem }) {
       <button
         type="button"
         onClick={() => dismissToast(toast.id)}
-        className="shrink-0 rounded p-0.5 text-faint transition hover:bg-panel hover:text-ink"
+        className="shrink-0 rounded-full p-1 text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
         aria-label="关闭通知"
       >
         <X className="h-3.5 w-3.5" />
@@ -83,7 +83,7 @@ export function ToastStack() {
   const toasts = useWorkbenchStore((s) => s.toasts);
   if (toasts.length === 0) return null;
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
+    <div className="pointer-events-none fixed right-4 top-12 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
       {toasts.map((toast) => (
         <ToastCard key={toast.id} toast={toast} />
       ))}
