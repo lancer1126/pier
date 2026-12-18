@@ -1,0 +1,237 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --pier-canvas: 250 250 249;
+  --pier-sidebar: 244 244 242;
+  --pier-panel: 255 255 255;
+  --pier-elevated: 255 255 255;
+  --pier-line: 229 229 226;
+  --pier-line-strong: 209 209 204;
+  --pier-ink: 24 24 27;
+  --pier-muted: 110 110 120;
+  --pier-faint: 160 160 170;
+  --pier-accent: 88 95 232;
+  --pier-accent-soft: 235 236 255;
+  --pier-success: 22 163 74;
+  --pier-warning: 202 138 4;
+  --pier-danger: 220 38 38;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --pier-canvas: 17 17 19;
+  --pier-sidebar: 21 21 24;
+  --pier-panel: 25 25 28;
+  --pier-elevated: 32 32 36;
+  --pier-line: 43 43 49;
+  --pier-line-strong: 62 62 70;
+  --pier-ink: 240 240 244;
+  --pier-muted: 152 152 164;
+  --pier-faint: 104 104 116;
+  --pier-accent: 132 142 250;
+  --pier-accent-soft: 37 39 66;
+  --pier-success: 52 211 153;
+  --pier-warning: 245 158 11;
+  --pier-danger: 248 113 113;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: rgb(var(--pier-canvas));
+    color: rgb(var(--pier-ink));
+    font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--pier-line-strong) / 0.7) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--pier-line-strong) / 0.65);
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Markdown content -------------------------------------------------- */
+
+.markdown-body {
+  font-size: 14px;
+  line-height: 1.68;
+  color: rgb(var(--pier-ink));
+  word-break: break-word;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body p {
+  margin: 0.6em 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  margin: 1.1em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgb(var(--pier-ink));
+}
+
+.markdown-body h1 {
+  font-size: 1.35em;
+}
+.markdown-body h2 {
+  font-size: 1.2em;
+}
+.markdown-body h3 {
+  font-size: 1.08em;
+}
+.markdown-body h4 {
+  font-size: 1em;
+}
+
+.markdown-body a {
+  color: rgb(var(--pier-accent));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0.55em 0;
+  padding-left: 1.5em;
+}
+
+.markdown-body ul {
+  list-style: disc;
+}
+
+.markdown-body ol {
+  list-style: decimal;
+}
+
+.markdown-body li {
+  margin: 0.22em 0;
+}
+
+.markdown-body li > p {
+  margin: 0.25em 0;
+}
+
+.markdown-body blockquote {
+  margin: 0.7em 0;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 2px solid rgb(var(--pier-line-strong));
+  color: rgb(var(--pier-muted));
+}
+
+.markdown-body hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid rgb(var(--pier-line));
+}
+
+.markdown-body code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+  font-size: 0.87em;
+  padding: 0.14em 0.36em;
+  border-radius: 5px;
+  background-color: rgb(var(--pier-elevated));
+  border: 1px solid rgb(var(--pier-line) / 0.75);
+}
+
+.markdown-body pre {
+  margin: 0;
+}
+
+.markdown-body pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+.markdown-body .table-wrap {
+  margin: 0.8em 0;
+  overflow-x: auto;
+  border: 1px solid rgb(var(--pier-line));
+  border-radius: 8px;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgb(var(--pier-line));
+  text-align: left;
+}
+
+.markdown-body th {
+  font-weight: 600;
+  background-color: rgb(var(--pier-elevated) / 0.6);
+}
+
+.markdown-body tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-body input[type="checkbox"] {
+  margin-right: 0.4em;
+  vertical-align: middle;
+}
+
+.markdown-body img {
+  max-width: 100%;
+  border-radius: 8px;
+}
