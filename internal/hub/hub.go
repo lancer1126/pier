@@ -251,6 +251,18 @@ func (h *Hub) GetSession(ctx context.Context, sessionID string) (protocol.Sessio
 	return rb.GetSession(ctx, innerID)
 }
 
+func (h *Hub) GetSessionMessages(ctx context.Context, sessionID string, before, limit, fromIndex int) (protocol.SessionMessagesResponse, error) {
+	envID, innerID := DecodeScopedSessionID(sessionID)
+	if envID == LocalEnvID {
+		return h.local.GetSessionMessages(innerID, before, limit, fromIndex)
+	}
+	rb, ok := h.remote(envID)
+	if !ok {
+		return protocol.SessionMessagesResponse{}, manager.ErrSessionNotFound
+	}
+	return rb.GetSessionMessages(ctx, innerID, before, limit, fromIndex)
+}
+
 func (h *Hub) CloseSession(ctx context.Context, sessionID string) error {
 	envID, innerID := DecodeScopedSessionID(sessionID)
 	if envID == LocalEnvID {

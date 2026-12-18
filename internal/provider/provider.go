@@ -46,3 +46,9 @@ type Provider interface {
 	ListHistory(ctx context.Context, opts ListHistoryOptions) ([]protocol.HistorySessionSummary, error)
 	StartSession(ctx context.Context, input StartSessionInput) (RuntimeSession, error)
 }
+
+// TranscriptReader is optionally implemented by providers that can read persisted
+// session history directly from disk for instant preview before subprocess boot completes.
+type TranscriptReader interface {
+	ReadSessionFile(sessionFile string) ([]protocol.ChatMessage, error)
+}

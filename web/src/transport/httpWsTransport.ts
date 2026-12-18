@@ -13,7 +13,9 @@ import type {
 import type {
   AgentTransport,
   ConnectionStatus,
+  GetSessionMessagesOptions,
   OpenSessionRequest,
+  SessionMessagesPage,
   SessionResponse,
 } from "./types";
 
@@ -291,6 +293,26 @@ export class HttpWsTransport implements AgentTransport {
     );
   }
 
+  async getSessionMessages(
+    id: string,
+    opts?: GetSessionMessagesOptions,
+  ): Promise<SessionMessagesPage> {
+    const params = new URLSearchParams();
+    if (opts?.before !== undefined && opts.before >= 0) {
+      params.set("before", String(opts.before));
+    }
+    if (opts?.limit !== undefined && opts.limit > 0) {
+      params.set("limit", String(opts.limit));
+    }
+    if (opts?.fromIndex !== undefined && opts.fromIndex >= 0) {
+      params.set("fromIndex", String(opts.fromIndex));
+    }
+    const qs = params.toString();
+    return this.apiGet<SessionMessagesPage>(
+      `/api/sessions/${encodeURIComponent(id)}/messages${qs ? `?${qs}` : ""}`,
+    );
+  }
+
   async closeSession(id: string): Promise<void> {
     await this.apiRequest<{ ok: boolean }>(
       `/api/sessions/${encodeURIComponent(id)}`,
@@ -451,9 +473,29 @@ export class HttpWsTransport implements AgentTransport {
 
   /* ----------------------------- commands ----------------------------- */
 
-  subscribe(sessionId: string): void {
+  subscribe(
+    sessionId: string,
+    opts?: { skipSnapshot?: boolean; knownTotalMessages?: number },
+  ): void {
+    // Avoid tearing down and recreating an already-live subscription when switching back to an open tab.
+    if (
+      opts?.skipSnapshot &&
+      this.socketOpen &&
+      this.subscriptions.has(sessionId)
+    ) {
+      return;
+    }
     this.subscriptions.add(sessionId);
-    this.sendRaw(this.withReqId({ type: "subscribe", sessionId }));
+    this.sendRaw(
+      this.withReqId({
+        type: "subscribe",
+        sessionId,
+        ...(opts?.skipSnapshot ? { skipSnapshot: true } : {}),
+        ...(opts?.knownTotalMessages !== undefined
+          ? { knownTotalMessages: opts.knownTotalMessages }
+          : {}),
+      }),
+    );
   }
 
   unsubscribe(sessionId: string): void {

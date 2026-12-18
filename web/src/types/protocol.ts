@@ -86,6 +86,13 @@ export interface ExtensionUIResponse {
   cancelled?: boolean;
 }
 
+export interface TurnSummary {
+  index: number;
+  messageIndex: number;
+  messageId?: string;
+  preview: string;
+}
+
 export interface ActiveSessionState {
   sessionId: string;
   provider: ProviderID;
@@ -98,6 +105,7 @@ export interface ActiveSessionState {
   thinkingLevel: ThinkingLevel;
   isStreaming: boolean;
   isCompacting: boolean;
+  hydrating?: boolean;
   messageCount: number;
   pendingMessageCount: number;
   contextUsage?: ContextUsage | null;
@@ -161,7 +169,12 @@ export interface ClientFrameBase {
 }
 
 export type ClientFrame =
-  | ({ type: "subscribe"; sessionId: string } & ClientFrameBase)
+  | ({
+      type: "subscribe";
+      sessionId: string;
+      skipSnapshot?: boolean;
+      knownTotalMessages?: number;
+    } & ClientFrameBase)
   | ({ type: "unsubscribe"; sessionId: string } & ClientFrameBase)
   | ({
       type: "prompt";
@@ -214,6 +227,10 @@ export interface ServerEvent {
   error?: string;
   state?: ActiveSessionState;
   messages?: ChatMessage[];
+  startIndex?: number;
+  totalMessages?: number;
+  hasMore?: boolean;
+  turns?: TurnSummary[];
   message?: ChatMessage;
   deltaType?: "text_delta" | "thinking_delta" | "toolcall_delta";
   contentIndex?: number;

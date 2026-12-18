@@ -4,6 +4,7 @@ import {
   applyServerEvent,
   buildThreadView,
   createInitialStreamState,
+  prependOlderMessages,
 } from "./streamState";
 
 const baseState: ActiveSessionState = {
@@ -317,5 +318,108 @@ describe("streamState reducer", () => {
     expect(updated.state?.title).toBe("改名后");
     expect(updated.state?.isStreaming).toBe(false);
     expect(updated.messages).toHaveLength(1);
+  });
+
+  it("prepends older message pages with stable keys and appends live user turns", () => {
+    const initial = createInitialStreamState(
+      "s1",
+      baseState,
+      [
+        { role: "user", content: [{ type: "text", text: "第三轮" }] },
+        { role: "assistant", content: [{ type: "text", text: "答3" }] },
+      ],
+      {
+        startIndex: 4,
+        totalMessages: 6,
+        hasMore: true,
+        turns: [
+          { index: 0, messageIndex: 0, preview: "第一轮" },
+          { index: 1, messageIndex: 2, preview: "第二轮" },
+          { index: 2, messageIndex: 4, preview: "第三轮" },
+        ],
+      },
+    );
+
+    const beforeKeys = buildThreadView(initial).messages.map((m) => m.key);
+    expect(beforeKeys).toEqual(["user-4", "assistant-5"]);
+
+    const prepended = prependOlderMessages(initial, {
+      messages: [
+        { role: "user", content: [{ type: "text", text: "第二轮" }] },
+        { role: "assistant", content: [{ type: "text", text: "答2" }] },
+      ],
+      startIndex: 2,
+      endIndex: 4,
+      totalMessages: 6,
+      hasMore: true,
+    });
+    expect(prepended.startIndex).toBe(2);
+    expect(prepended.hasMore).toBe(true);
+    const afterKeys = buildThreadView(prepended).messages.map((m) => m.key);
+    expect(afterKeys).toEqual(["user-2", "assistant-3", "user-4", "assistant-5"]);
+
+    // New live user message appends a turn summary with global index.
+    const withNewTurn = applyServerEvent(prepended, {
+      type: "message_end",
+      sessionId: "s1",
+      message: { id: "u4", role: "user", content: [{ type: "text", text: "第四轮" }] },
+    });
+    expect(withNewTurn.totalMessages).toBe(7);
+    expect(withNewTurn.turns).toHaveLength(4);
+    expect(withNewTurn.turns[3]).toMatchObject({
+      index: 3,
+      messageIndex: 6,
+      preview: "第四轮",
+    });
+  });
+
+  it("preserves already-loaded older prefix when a tail session_snapshot arrives on WS reconnect", () => {
+    const loaded = createInitialStreamState(
+      "s1",
+      baseState,
+      [
+        { id: "u0", role: "user", content: [{ type: "text", text: "第1轮" }] },
+        { id: "a0", role: "assistant", content: [{ type: "text", text: "答1" }] },
+        { id: "u1", role: "user", content: [{ type: "text", text: "第2轮" }] },
+        { id: "a1", role: "assistant", content: [{ type: "text", text: "答2" }] },
+      ],
+      {
+        startIndex: 0,
+        totalMessages: 4,
+        hasMore: false,
+      },
+    );
+
+    // Server sends tail-only snapshot starting at index 2 with one newly finished message (index 4).
+    const afterReconnect = applyServerEvent(loaded, {
+      type: "session_snapshot",
+      sessionId: "s1",
+      state: { ...baseState, messageCount: 5 },
+      startIndex: 2,
+      totalMessages: 5,
+      hasMore: true,
+      messages: [
+        { id: "u1", role: "user", content: [{ type: "text", text: "第2轮" }] },
+        { id: "a1", role: "assistant", content: [{ type: "text", text: "答2" }] },
+        { id: "u2", role: "user", content: [{ type: "text", text: "第3轮" }] },
+      ],
+      turns: [
+        { index: 0, messageIndex: 0, messageId: "u0", preview: "第1轮" },
+        { index: 1, messageIndex: 2, messageId: "u1", preview: "第2轮" },
+        { index: 2, messageIndex: 4, messageId: "u2", preview: "第3轮" },
+      ],
+    });
+
+    expect(afterReconnect.startIndex).toBe(0);
+    expect(afterReconnect.hasMore).toBe(false);
+    expect(afterReconnect.totalMessages).toBe(5);
+    expect(afterReconnect.messages.map((m) => m.id)).toEqual([
+      "u0",
+      "a0",
+      "u1",
+      "a1",
+      "u2",
+    ]);
+    expect(afterReconnect.turns).toHaveLength(3);
   });
 });

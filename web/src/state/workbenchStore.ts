@@ -16,6 +16,7 @@ import type {
 import {
   applyServerEvent,
   createInitialStreamState,
+  prependOlderMessages,
   type SessionStreamState,
 } from "./streamState";
 import { basename, makeId } from "../lib/format";
@@ -69,6 +70,10 @@ export interface WorkbenchState {
   closeTab: (sessionId: string, options?: { terminate?: boolean }) => Promise<void>;
   terminateSession: (sessionId: string) => Promise<void>;
   recoverSession: (sessionId: string) => Promise<void>;
+  loadOlderMessages: (
+    sessionId: string,
+    opts?: { fromIndex?: number; limit?: number },
+  ) => Promise<boolean>;
 
   sendMessage: (
     sessionId: string,
@@ -142,7 +147,17 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (replaceSessionId && replaceSessionId !== id) {
       delete sessions[replaceSessionId];
     }
-    sessions[id] = createInitialStreamState(id, response.state, response.messages);
+    sessions[id] = createInitialStreamState(
+      id,
+      response.state,
+      response.messages,
+      {
+        startIndex: response.startIndex,
+        totalMessages: response.totalMessages,
+        hasMore: response.hasMore,
+        turns: response.turns,
+      },
+    );
     const activeTabId =
       state.activeTabId === replaceSessionId || state.activeTabId === null
         ? id
@@ -267,7 +282,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           await get().recoverSession(existing.sessionId);
           return;
         }
-        state.transport?.subscribe(existing.sessionId);
+        state.transport?.subscribe(existing.sessionId, {
+          skipSnapshot: true,
+          ...(existingView
+            ? { knownTotalMessages: existingView.totalMessages }
+            : {}),
+        });
         return;
       }
       const transport = state.transport;
@@ -293,7 +313,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           historyId: summary.id,
         };
         set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
-        transport.subscribe(id);
+        transport.subscribe(id, {
+          skipSnapshot: true,
+          knownTotalMessages: res.totalMessages ?? res.messages.length,
+        });
         void get().refreshHistory();
       } catch (err) {
         addToast("error", errorMessage(err, "打开历史会话失败"));
@@ -320,7 +343,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           envLabel: res.state.envLabel,
         };
         set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
-        transport.subscribe(id);
+        transport.subscribe(id, {
+          skipSnapshot: true,
+          knownTotalMessages: res.totalMessages ?? res.messages.length,
+        });
         void get().refreshHistory();
       } catch (err) {
         addToast("error", errorMessage(err, "创建会话失败"));
@@ -416,10 +442,71 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             activeTabId: wasActive ? nextId : win.activeTabId,
           };
         });
-        transport.subscribe(nextId);
+        transport.subscribe(nextId, {
+          skipSnapshot: true,
+          knownTotalMessages: res.totalMessages ?? res.messages.length,
+        });
         void get().refreshHistory();
       } catch (err) {
         addToast("error", errorMessage(err, "恢复会话失败"));
+      }
+    },
+
+    async loadOlderMessages(sessionId, opts) {
+      const state = get();
+      const transport = state.transport;
+      const view = state.sessions[sessionId];
+      if (!transport || !view || view.loadingMore) return false;
+      const targetBefore = view.startIndex;
+      if (targetBefore <= 0) return false;
+      if (
+        opts?.fromIndex !== undefined &&
+        opts.fromIndex >= view.startIndex
+      ) {
+        return true;
+      }
+
+      set((win) => {
+        const cur = win.sessions[sessionId];
+        if (!cur) return win;
+        return {
+          sessions: {
+            ...win.sessions,
+            [sessionId]: { ...cur, loadingMore: true },
+          },
+        };
+      });
+
+      try {
+        const page = await transport.getSessionMessages(sessionId, {
+          before: targetBefore,
+          limit: opts?.limit ?? 24,
+          fromIndex: opts?.fromIndex,
+        });
+        set((win) => {
+          const cur = win.sessions[sessionId];
+          if (!cur) return win;
+          return {
+            sessions: {
+              ...win.sessions,
+              [sessionId]: prependOlderMessages(cur, page),
+            },
+          };
+        });
+        return true;
+      } catch (err) {
+        set((win) => {
+          const cur = win.sessions[sessionId];
+          if (!cur) return win;
+          return {
+            sessions: {
+              ...win.sessions,
+              [sessionId]: { ...cur, loadingMore: false },
+            },
+          };
+        });
+        addToast("error", errorMessage(err, "加载更早消息失败"));
+        return false;
       }
     },
 

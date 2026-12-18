@@ -34,6 +34,7 @@ type RemoteBackend interface {
 	ListActive(ctx context.Context) ([]protocol.ActiveSessionState, error)
 	OpenSession(ctx context.Context, req protocol.OpenSessionRequest) (protocol.SessionSnapshotResponse, error)
 	GetSession(ctx context.Context, remoteSessionID string) (protocol.SessionSnapshotResponse, error)
+	GetSessionMessages(ctx context.Context, remoteSessionID string, before, limit, fromIndex int) (protocol.SessionMessagesResponse, error)
 	CloseSession(ctx context.Context, remoteSessionID string) error
 	ListDirs(ctx context.Context, path string) (protocol.ListDirsResponse, error)
 	SearchFiles(ctx context.Context, cwd, q string, limit int) ([]string, error)
@@ -515,6 +516,28 @@ func (b *WSLBackend) GetSession(ctx context.Context, remoteSessionID string) (pr
 	return snap, nil
 }
 
+func (b *WSLBackend) GetSessionMessages(ctx context.Context, remoteSessionID string, before, limit, fromIndex int) (protocol.SessionMessagesResponse, error) {
+	q := url.Values{}
+	if before >= 0 {
+		q.Set("before", strconv.Itoa(before))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if fromIndex >= 0 {
+		q.Set("fromIndex", strconv.Itoa(fromIndex))
+	}
+	path := "/api/sessions/" + url.PathEscape(remoteSessionID) + "/messages"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var res protocol.SessionMessagesResponse
+	if err := b.doJSON(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return protocol.SessionMessagesResponse{}, err
+	}
+	return res, nil
+}
+
 func (b *WSLBackend) CloseSession(ctx context.Context, remoteSessionID string) error {
 	return b.doJSON(ctx, http.MethodDelete, "/api/sessions/"+url.PathEscape(remoteSessionID), nil, nil)
 }
@@ -673,7 +696,13 @@ func (b *WSLBackend) Subscribe(ctx context.Context, remoteSessionID string, fn f
 	b.wsMu.Unlock()
 
 	if firstSub {
-		_ = b.writeWS(protocol.ClientFrame{Type: "subscribe", SessionID: remoteSessionID})
+		total := snap.TotalMessages
+		_ = b.writeWS(protocol.ClientFrame{
+			Type:               "subscribe",
+			SessionID:          remoteSessionID,
+			SkipSnapshot:       true,
+			KnownTotalMessages: &total,
+		})
 	}
 
 	unsub := func() {

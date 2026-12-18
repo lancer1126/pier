@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowDown,
   Loader2,
@@ -11,12 +17,24 @@ import { buildThreadView } from "../state/streamState";
 import { MessageView } from "./MessageView";
 import { ToolCard } from "./ToolCard";
 
+const TOP_LOAD_THRESHOLD_PX = 140;
+
 export function ChatView({ sessionId }: { sessionId: string }) {
   const view = useWorkbenchStore((s) => s.sessions[sessionId]);
   const recoverSession = useWorkbenchStore((s) => s.recoverSession);
+  const loadOlderMessages = useWorkbenchStore((s) => s.loadOlderMessages);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  const pendingAnchorRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
+  const pendingJumpRef = useRef<{
+    turnIndex: number;
+    messageIndex: number;
+  } | null>(null);
+
   const [atBottom, setAtBottom] = useState(true);
   const [activeTurn, setActiveTurn] = useState(0);
 
@@ -25,28 +43,12 @@ export function ChatView({ sessionId }: { sessionId: string }) {
     [view],
   );
 
-  // Extract user turns for the left-edge minimap dots.
-  const turns = useMemo(() => {
-    const list: Array<{ index: number; key: string; preview: string }> = [];
-    for (const item of thread.messages) {
-      if (item.message.role !== "user") continue;
-      const text = (item.message.content ?? [])
-        .filter((p): p is { type: "text"; text: string } => p.type === "text")
-        .map((p) => p.text)
-        .join(" ")
-        .trim();
-      list.push({
-        index: list.length,
-        key: item.key,
-        preview: text.slice(0, 60) || `第 ${list.length + 1} 轮`,
-      });
-    }
-    return list;
-  }, [thread.messages]);
+  // Full turn index from backend (covers both unloaded earlier turns and loaded turns).
+  const turns = view?.turns ?? [];
 
-  const turnIndexByKey = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of turns) map.set(t.key, t.index);
+  const turnIndexByMessageIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const t of turns) map.set(t.messageIndex, t.index);
     return map;
   }, [turns]);
 
@@ -60,20 +62,95 @@ export function ChatView({ sessionId }: { sessionId: string }) {
     }
   };
 
+  // Reset scroll state on session switch.
   useEffect(() => {
     atBottomRef.current = true;
+    pendingAnchorRef.current = null;
+    pendingJumpRef.current = null;
     setAtBottom(true);
     setActiveTurn(Math.max(0, turns.length - 1));
     scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
+  // Synchronously restore viewport anchor or finish a pending dot jump right after older messages prepend.
+  const startIndex = view?.startIndex ?? 0;
+  const loadingMore = view?.loadingMore ?? false;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    if (pendingJumpRef.current !== null) {
+      const targetIdx = pendingJumpRef.current.turnIndex;
+      const target = el.querySelector<HTMLElement>(
+        `[data-turn-index="${targetIdx}"]`,
+      );
+      if (target) {
+        pendingJumpRef.current = null;
+        pendingAnchorRef.current = null;
+        atBottomRef.current = false;
+        setAtBottom(false);
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        setActiveTurn(targetIdx);
+        return;
+      }
+    }
+
+    const anchor = pendingAnchorRef.current;
+    if (anchor) {
+      pendingAnchorRef.current = null;
+      const delta = el.scrollHeight - anchor.prevScrollHeight;
+      if (delta > 0) {
+        el.scrollTop = anchor.prevScrollTop + delta;
+      }
+    }
+  }, [startIndex, thread.messages.length]);
+
+  // Retry a queued dot jump if an earlier scroll-up page fetch just completed before reaching the target turn.
   useEffect(() => {
-    if (atBottomRef.current) {
+    if (loadingMore || pendingJumpRef.current === null || !view) return;
+    const target = pendingJumpRef.current;
+    if (target.messageIndex < view.startIndex) {
+      void loadOlderMessages(sessionId, { fromIndex: target.messageIndex }).then(
+        (ok) => {
+          if (!ok && pendingJumpRef.current?.turnIndex === target.turnIndex) {
+            pendingJumpRef.current = null;
+          }
+        },
+      );
+    } else {
+      // Target range is loaded (e.g. non-DOM edge case): clear pending jump so auto-scroll is never stuck.
+      pendingJumpRef.current = null;
+    }
+  }, [loadingMore, startIndex, sessionId, view, loadOlderMessages]);
+
+  // Auto-scroll to bottom ONLY when tail grows (streaming / new messages), never on upward pagination.
+  const tailKey = `${view?.totalMessages ?? 0}:${view?.streamingMessage ? 1 : 0}:${view?.streamingMessage?.content?.length ?? 0}:${thread.orphanTools.length}`;
+  useEffect(() => {
+    if (
+      atBottomRef.current &&
+      !pendingAnchorRef.current &&
+      pendingJumpRef.current === null
+    ) {
       scrollToBottom();
       setActiveTurn(Math.max(0, turns.length - 1));
     }
-  }, [thread, turns.length, view?.state?.isStreaming, view?.retry, view?.processExit]);
+  }, [tailKey, turns.length, view?.state?.isStreaming, view?.retry, view?.processExit]);
+
+  const triggerLoadOlder = () => {
+    const el = scrollRef.current;
+    if (!el || !view || !view.hasMore || view.loadingMore) return;
+    const anchor = {
+      prevScrollHeight: el.scrollHeight,
+      prevScrollTop: el.scrollTop,
+    };
+    pendingAnchorRef.current = anchor;
+    void loadOlderMessages(sessionId).then((ok) => {
+      if (!ok && pendingAnchorRef.current === anchor) {
+        pendingAnchorRef.current = null;
+      }
+    });
+  };
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -83,31 +160,62 @@ export function ChatView({ sessionId }: { sessionId: string }) {
     atBottomRef.current = nearBottom;
     setAtBottom(nearBottom);
 
+    if (
+      el.scrollTop < TOP_LOAD_THRESHOLD_PX &&
+      view?.hasMore &&
+      !view.loadingMore
+    ) {
+      triggerLoadOlder();
+    }
+
     if (turns.length > 1) {
       const nodes = el.querySelectorAll<HTMLElement>("[data-turn-index]");
       const containerTop = el.getBoundingClientRect().top;
-      let current = 0;
+      let current = activeTurn;
+      let found = false;
       nodes.forEach((node) => {
         const idx = Number(node.dataset.turnIndex);
         if (Number.isNaN(idx)) return;
         const relTop = node.getBoundingClientRect().top - containerTop;
-        if (relTop <= 120) {
+        if (relTop <= 120 || !found) {
           current = idx;
+          found = true;
         }
       });
-      setActiveTurn(current);
+      if (found) setActiveTurn(current);
     }
   };
 
-  const jumpToTurn = (index: number) => {
+  const jumpToTurn = (turnIndex: number, messageIndex: number) => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !view) return;
+
     const target = el.querySelector<HTMLElement>(
-      `[data-turn-index="${index}"]`,
+      `[data-turn-index="${turnIndex}"]`,
     );
     if (target) {
+      pendingJumpRef.current = null;
+      atBottomRef.current = false;
+      setAtBottom(false);
       target.scrollIntoView({ behavior: "smooth", block: "start" });
-      setActiveTurn(index);
+      setActiveTurn(turnIndex);
+      return;
+    }
+
+    // Target turn is earlier than currently loaded range: load contiguously up to it, then jump.
+    if (messageIndex < view.startIndex) {
+      pendingJumpRef.current = { turnIndex, messageIndex };
+      atBottomRef.current = false;
+      setAtBottom(false);
+      if (!view.loadingMore) {
+        void loadOlderMessages(sessionId, { fromIndex: messageIndex }).then(
+          (ok) => {
+            if (!ok && pendingJumpRef.current?.turnIndex === turnIndex) {
+              pendingJumpRef.current = null;
+            }
+          },
+        );
+      }
     }
   };
 
@@ -120,6 +228,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
   const isEmpty =
     thread.messages.length === 0 &&
     thread.orphanTools.length === 0 &&
+    !view.hasMore &&
     !isStreaming &&
     !isCompacting &&
     !view.retry &&
@@ -127,28 +236,31 @@ export function ChatView({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      {/* Left-edge turn minimap dots */}
+      {/* Left-edge full turn minimap dots */}
       {turns.length >= 2 ? (
         <nav
           aria-label="对话定位"
-          className="absolute left-3 top-1/2 z-10 hidden -translate-y-1/2 flex-col items-center gap-1.5 md:flex"
+          className="no-scrollbar absolute left-2.5 top-1/2 z-10 hidden max-h-[65%] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto py-1 md:flex"
         >
-          {turns.slice(-24).map((turn) => {
+          {turns.map((turn) => {
             const active = turn.index === activeTurn;
+            const unloaded = turn.messageIndex < view.startIndex;
             return (
               <button
-                key={turn.key}
+                key={`${turn.index}-${turn.messageIndex}`}
                 type="button"
-                onClick={() => jumpToTurn(turn.index)}
-                title={turn.preview}
+                onClick={() => jumpToTurn(turn.index, turn.messageIndex)}
+                title={`第 ${turn.index + 1} 轮：${turn.preview}`}
                 aria-label={`跳转到第 ${turn.index + 1} 轮：${turn.preview}`}
-                className="group flex h-4 w-4 items-center justify-center rounded-full transition-colors duration-150 hover:bg-hover"
+                className="group flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-hover"
               >
                 <span
                   className={`block rounded-full transition-all ${
                     active
-                      ? "h-1.5 w-1.5 bg-ink/75"
-                      : "h-1.5 w-1.5 bg-line-strong/80 group-hover:scale-125 group-hover:bg-ink/70"
+                      ? "h-1.5 w-1.5 bg-ink/80"
+                      : unloaded
+                        ? "h-1.5 w-1.5 bg-line-strong/55 group-hover:scale-125 group-hover:bg-ink/70"
+                        : "h-1.5 w-1.5 bg-line-strong/90 group-hover:scale-125 group-hover:bg-ink/70"
                   }`}
                 />
               </button>
@@ -163,6 +275,26 @@ export function ChatView({ sessionId }: { sessionId: string }) {
         className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="mx-auto w-full max-w-[740px] px-5 py-6 md:px-9">
+          {/* Top pagination status / manual trigger */}
+          {view.hasMore ? (
+            <div className="mb-5 flex justify-center">
+              {view.loadingMore ? (
+                <span className="flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-[11.5px] text-muted">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  加载更早消息…
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={triggerLoadOlder}
+                  className="rounded-full px-3 py-1 text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+                >
+                  向上滚动或点击加载更早消息
+                </button>
+              )}
+            </div>
+          ) : null}
+
           {isEmpty ? (
             <div className="flex min-h-[42vh] flex-col items-center justify-center text-center">
               <div className="text-[15px] font-medium text-ink/85">
@@ -179,7 +311,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
               <MessageView
                 key={item.key}
                 item={item}
-                turnIndex={turnIndexByKey.get(item.key)}
+                turnIndex={turnIndexByMessageIndex.get(item.messageIndex)}
               />
             ))}
 
@@ -274,6 +406,8 @@ export function ChatView({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           onClick={() => {
+            pendingJumpRef.current = null;
+            pendingAnchorRef.current = null;
             scrollToBottom("smooth");
             atBottomRef.current = true;
             setAtBottom(true);

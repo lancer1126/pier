@@ -9,6 +9,7 @@ import type {
   ImageAttachment,
   ServerEvent,
   ThinkingLevel,
+  TurnSummary,
 } from "../types/protocol";
 
 export type ConnectionStatus = "connected" | "reconnecting" | "disconnected";
@@ -25,6 +26,25 @@ export interface OpenSessionRequest {
 export interface SessionResponse {
   state: ActiveSessionState;
   messages: ChatMessage[];
+  startIndex?: number;
+  totalMessages?: number;
+  hasMore?: boolean;
+  turns?: TurnSummary[];
+}
+
+export interface SessionMessagesPage {
+  messages: ChatMessage[];
+  startIndex: number;
+  endIndex: number;
+  totalMessages: number;
+  hasMore: boolean;
+  turns?: TurnSummary[];
+}
+
+export interface GetSessionMessagesOptions {
+  before?: number;
+  limit?: number;
+  fromIndex?: number;
 }
 
 /**
@@ -45,6 +65,10 @@ export interface AgentTransport {
   listActiveSessions(): Promise<ActiveSessionState[]>;
   openSession(req: OpenSessionRequest): Promise<SessionResponse>;
   getSession(id: string): Promise<SessionResponse>;
+  getSessionMessages(
+    id: string,
+    opts?: GetSessionMessagesOptions,
+  ): Promise<SessionMessagesPage>;
   closeSession(id: string): Promise<void>;
   listDirs(path?: string, envId?: string): Promise<DirListing>;
   searchFiles(
@@ -54,7 +78,10 @@ export interface AgentTransport {
     envId?: string,
   ): Promise<string[]>;
 
-  subscribe(sessionId: string): void;
+  subscribe(
+    sessionId: string,
+    opts?: { skipSnapshot?: boolean; knownTotalMessages?: number },
+  ): void;
   unsubscribe(sessionId: string): void;
   sendCommand(command: ClientFrame): void;
 

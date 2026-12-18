@@ -65,6 +65,11 @@ func (p *Provider) ListHistory(_ context.Context, opts provider.ListHistoryOptio
 	return ScanHistorySessions(opts.Cwd, opts.Limit, p.cfg.Scanner)
 }
 
+// ReadSessionFile reads persisted active-branch messages directly from disk.
+func (p *Provider) ReadSessionFile(sessionFile string) ([]protocol.ChatMessage, error) {
+	return ReadTranscriptFile(sessionFile)
+}
+
 func (p *Provider) StartSession(ctx context.Context, input provider.StartSessionInput) (provider.RuntimeSession, error) {
 	if strings.TrimSpace(input.Cwd) == "" {
 		return nil, errors.New("cwd is required to start a pi session")

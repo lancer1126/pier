@@ -77,7 +77,11 @@ export function ModelThinkingPicker({
       ? THINKING_LEVEL_OPTIONS
       : THINKING_LEVEL_OPTIONS.filter((o) => o.common);
 
-  const modelLabel = currentModel ? modelDisplayName(currentModel) : "选择模型";
+  const modelLabel = currentModel
+    ? modelDisplayName(currentModel)
+    : state.hydrating
+      ? "正在连接…"
+      : "选择模型";
 
   return (
     <div ref={containerRef} className="relative flex items-center">

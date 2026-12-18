@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"pier/internal/protocol"
 	"pier/internal/provider"
 )
@@ -19,9 +21,20 @@ var (
 )
 
 type managedSession struct {
-	runtime    provider.RuntimeSession
-	unsub      func()
+	sessionID    string
+	providerName string
+	cwd          string
+	sessionFile  string
+
+	readyCh     chan struct{}
+	startCancel context.CancelFunc
+
 	mu         sync.RWMutex
+	runtime    provider.RuntimeSession
+	initState  protocol.ActiveSessionState
+	startErr   error
+	closed     bool
+	unsub      func()
 	messages   []protocol.ChatMessage
 	lastActive time.Time
 	subs       map[uint64]func(protocol.ServerEvent)
@@ -100,15 +113,20 @@ func (m *Manager) ListHistory(ctx context.Context, cwd string, limit int) ([]pro
 	}
 
 	// Overlay active / running status from in-memory session pool.
-	activeByFile := make(map[string]protocol.ActiveSessionState)
 	m.mu.RLock()
+	live := make([]*managedSession, 0, len(m.sessions))
 	for _, ms := range m.sessions {
-		st := ms.runtime.State()
+		live = append(live, ms)
+	}
+	m.mu.RUnlock()
+
+	activeByFile := make(map[string]protocol.ActiveSessionState, len(live))
+	for _, ms := range live {
+		st := ms.stateSnapshot()
 		if st.SessionFile != "" {
 			activeByFile[st.SessionFile] = st
 		}
 	}
-	m.mu.RUnlock()
 
 	for i := range all {
 		if st, ok := activeByFile[all[i].SessionFile]; ok {
@@ -129,33 +147,44 @@ func (m *Manager) ListHistory(ctx context.Context, cwd string, limit int) ([]pro
 // ListActive returns all currently live sessions in memory.
 func (m *Manager) ListActive() []protocol.ActiveSessionState {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := make([]protocol.ActiveSessionState, 0, len(m.sessions))
+	live := make([]*managedSession, 0, len(m.sessions))
 	for _, ms := range m.sessions {
-		out = append(out, ms.runtime.State())
+		live = append(live, ms)
+	}
+	m.mu.RUnlock()
+
+	out := make([]protocol.ActiveSessionState, 0, len(live))
+	for _, ms := range live {
+		out = append(out, ms.stateSnapshot())
 	}
 	return out
 }
 
 // OpenSession launches a new session or resumes/reuses an existing session by sessionFile.
+//
+// When reopening an existing sessionFile whose provider supports direct disk transcript reading,
+// OpenSession returns the latest page of messages + full turn index immediately (milliseconds)
+// while booting and hydrating the agent subprocess asynchronously in the background.
 func (m *Manager) OpenSession(ctx context.Context, req protocol.OpenSessionRequest) (protocol.SessionSnapshotResponse, error) {
 	if strings.TrimSpace(req.Cwd) == "" {
 		return protocol.SessionSnapshotResponse{}, errors.New("cwd is required")
 	}
 
-	// Deduplicate by sessionFile if already active in memory.
+	// Deduplicate by sessionFile if already active (or hydrating) in memory.
 	if req.SessionFile != "" {
+		var existing *managedSession
 		m.mu.RLock()
 		for _, ms := range m.sessions {
-			st := ms.runtime.State()
-			if st.SessionFile == req.SessionFile {
-				ms.touch()
-				snap := ms.snapshot()
-				m.mu.RUnlock()
-				return snap, nil
+			if ms.matchesSessionFile(req.SessionFile) {
+				existing = ms
+				break
 			}
 		}
 		m.mu.RUnlock()
+		if existing != nil {
+			existing.touch()
+			return existing.pagedSnapshot(DefaultPageLimit), nil
+		}
 	}
 
 	prov, err := m.getProvider(req.Provider)
@@ -163,6 +192,64 @@ func (m *Manager) OpenSession(ctx context.Context, req protocol.OpenSessionReque
 		return protocol.SessionSnapshotResponse{}, err
 	}
 
+	// Fast path: read transcript directly from disk and hydrate provider subprocess asynchronously.
+	if req.SessionFile != "" {
+		if reader, ok := prov.(provider.TranscriptReader); ok {
+			if diskMsgs, rerr := reader.ReadSessionFile(req.SessionFile); rerr == nil {
+				sessionID := uuid.NewString()
+				thinking := strings.TrimSpace(req.ThinkingLevel)
+				if thinking == "" {
+					thinking = "medium"
+				}
+				startCtx, startCancel := context.WithCancel(context.Background())
+				ms := &managedSession{
+					sessionID:    sessionID,
+					providerName: prov.Name(),
+					cwd:          req.Cwd,
+					sessionFile:  req.SessionFile,
+					readyCh:      make(chan struct{}),
+					startCancel:  startCancel,
+					initState: protocol.ActiveSessionState{
+						SessionID:     sessionID,
+						Provider:      prov.Name(),
+						Cwd:           req.Cwd,
+						SessionFile:   req.SessionFile,
+						ThinkingLevel: thinking,
+						Hydrating:     true,
+						MessageCount:  len(diskMsgs),
+					},
+					messages:   diskMsgs,
+					lastActive: time.Now(),
+					subs:       make(map[uint64]func(protocol.ServerEvent)),
+				}
+
+				m.mu.Lock()
+				// Re-check deduplication under write lock in case two concurrent open requests raced.
+				for _, cur := range m.sessions {
+					if cur.matchesSessionFile(req.SessionFile) {
+						m.mu.Unlock()
+						startCancel()
+						cur.touch()
+						return cur.pagedSnapshot(DefaultPageLimit), nil
+					}
+				}
+				m.sessions[sessionID] = ms
+				m.mu.Unlock()
+
+				go m.hydrateAsync(ms, prov, startCtx, provider.StartSessionInput{
+					SessionID:     sessionID,
+					Cwd:           req.Cwd,
+					SessionFile:   req.SessionFile,
+					Model:         req.Model,
+					ThinkingLevel: req.ThinkingLevel,
+				})
+
+				return ms.pagedSnapshot(DefaultPageLimit), nil
+			}
+		}
+	}
+
+	// Synchronous path: new sessions or providers without direct disk transcript reading.
 	rt, err := prov.StartSession(ctx, provider.StartSessionInput{
 		Cwd:           req.Cwd,
 		SessionFile:   req.SessionFile,
@@ -178,11 +265,20 @@ func (m *Manager) OpenSession(ctx context.Context, req protocol.OpenSessionReque
 		history = []protocol.ChatMessage{}
 	}
 
+	readyCh := make(chan struct{})
+	close(readyCh)
+	st := rt.State()
 	ms := &managedSession{
-		runtime:    rt,
-		messages:   history,
-		lastActive: time.Now(),
-		subs:       make(map[uint64]func(protocol.ServerEvent)),
+		sessionID:    rt.SessionID(),
+		providerName: rt.ProviderName(),
+		cwd:          rt.Cwd(),
+		sessionFile:  st.SessionFile,
+		readyCh:      readyCh,
+		runtime:      rt,
+		initState:    st,
+		messages:     history,
+		lastActive:   time.Now(),
+		subs:         make(map[uint64]func(protocol.ServerEvent)),
 	}
 	ms.unsub = rt.Subscribe(func(ev protocol.ServerEvent) {
 		m.handleSessionEvent(ms, ev)
@@ -192,17 +288,94 @@ func (m *Manager) OpenSession(ctx context.Context, req protocol.OpenSessionReque
 	m.sessions[rt.SessionID()] = ms
 	m.mu.Unlock()
 
-	return ms.snapshot(), nil
+	return ms.pagedSnapshot(DefaultPageLimit), nil
 }
 
-// GetSession returns the current state and message snapshot of an active session.
+func (m *Manager) hydrateAsync(
+	ms *managedSession,
+	prov provider.Provider,
+	startCtx context.Context,
+	input provider.StartSessionInput,
+) {
+	rt, err := prov.StartSession(startCtx, input)
+
+	ms.mu.Lock()
+	if ms.closed {
+		ms.mu.Unlock()
+		close(ms.readyCh)
+		if rt != nil {
+			_ = rt.Close()
+		}
+		return
+	}
+	if err != nil {
+		ms.startErr = err
+		ms.initState.Hydrating = false
+		subs := snapshotSubsLocked(ms)
+		ms.mu.Unlock()
+		close(ms.readyCh)
+
+		m.mu.Lock()
+		if cur, ok := m.sessions[ms.sessionID]; ok && cur == ms {
+			delete(m.sessions, ms.sessionID)
+		}
+		m.mu.Unlock()
+
+		ev := protocol.ServerEvent{
+			Type:      "process_exit",
+			SessionID: ms.sessionID,
+			Error:     err.Error(),
+		}
+		for _, fn := range subs {
+			fn(ev)
+		}
+		return
+	}
+
+	ms.runtime = rt
+	ms.initState.Hydrating = false
+	ms.unsub = rt.Subscribe(func(ev protocol.ServerEvent) {
+		m.handleSessionEvent(ms, ev)
+	})
+	subs := snapshotSubsLocked(ms)
+	ms.mu.Unlock()
+
+	close(ms.readyCh)
+
+	// Push freshly hydrated state (models, commands, contextUsage, title, hydrating=false) to subscribers.
+	st := rt.State()
+	st.Hydrating = false
+	ev := protocol.ServerEvent{
+		Type:      "state_changed",
+		SessionID: ms.sessionID,
+		State:     &st,
+	}
+	for _, fn := range subs {
+		fn(ev)
+	}
+}
+
+// GetSession returns the current state and latest message page of an active session.
 func (m *Manager) GetSession(sessionID string) (protocol.SessionSnapshotResponse, error) {
 	ms, err := m.lookup(sessionID)
 	if err != nil {
 		return protocol.SessionSnapshotResponse{}, err
 	}
 	ms.touch()
-	return ms.snapshot(), nil
+	return ms.pagedSnapshot(DefaultPageLimit), nil
+}
+
+// GetSessionMessages returns a paginated slice of historical messages for upward scrolling or turn jumping.
+func (m *Manager) GetSessionMessages(sessionID string, before, limit, fromIndex int) (protocol.SessionMessagesResponse, error) {
+	ms, err := m.lookup(sessionID)
+	if err != nil {
+		return protocol.SessionMessagesResponse{}, err
+	}
+	ms.touch()
+	ms.mu.RLock()
+	res := SliceMessagesPage(ms.messages, before, limit, fromIndex)
+	ms.mu.RUnlock()
+	return res, nil
 }
 
 // CloseSession gracefully terminates and removes an active session from the pool.
@@ -216,14 +389,10 @@ func (m *Manager) CloseSession(sessionID string) error {
 	if !ok {
 		return ErrSessionNotFound
 	}
-	notifySessionClosed(ms, "session closed")
-	if ms.unsub != nil {
-		ms.unsub()
-	}
-	return ms.runtime.Close()
+	return closeManagedSession(ms, "session closed")
 }
 
-// Subscribe attaches a listener to an active session and returns its current snapshot + unsubscribe func.
+// Subscribe attaches a listener to an active session and returns its latest page snapshot + unsubscribe func.
 func (m *Manager) Subscribe(sessionID string, fn func(protocol.ServerEvent)) (protocol.SessionSnapshotResponse, func(), error) {
 	ms, err := m.lookup(sessionID)
 	if err != nil {
@@ -234,11 +403,25 @@ func (m *Manager) Subscribe(sessionID string, fn func(protocol.ServerEvent)) (pr
 	id := ms.subSeq
 	ms.subs[id] = fn
 	ms.lastActive = time.Now()
-	snap := protocol.SessionSnapshotResponse{
-		State:    ms.runtime.State(),
-		Messages: append([]protocol.ChatMessage(nil), ms.messages...),
-	}
+	page := SliceMessagesPage(ms.messages, -1, DefaultPageLimit, -1)
+	rt := ms.runtime
+	fallback := ms.initState
 	ms.mu.Unlock()
+
+	var st protocol.ActiveSessionState
+	if rt != nil {
+		st = rt.State()
+	} else {
+		st = fallback
+	}
+	snap := protocol.SessionSnapshotResponse{
+		State:         st,
+		Messages:      page.Messages,
+		StartIndex:    page.StartIndex,
+		TotalMessages: page.TotalMessages,
+		HasMore:       page.HasMore,
+		Turns:         page.Turns,
+	}
 
 	unsub := func() {
 		ms.mu.Lock()
@@ -248,14 +431,18 @@ func (m *Manager) Subscribe(sessionID string, fn func(protocol.ServerEvent)) (pr
 	return snap, unsub, nil
 }
 
-// Prompt sends a user prompt to an active session.
+// Prompt sends a user prompt to an active session (waiting briefly if async hydration is still in flight).
 func (m *Manager) Prompt(ctx context.Context, sessionID, message string, images []protocol.ImageAttachment) error {
 	ms, err := m.lookup(sessionID)
 	if err != nil {
 		return err
 	}
 	ms.touch()
-	return ms.runtime.Prompt(ctx, message, images)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.Prompt(ctx, message, images)
 }
 
 // Steer sends a steering message while a session is running.
@@ -265,7 +452,11 @@ func (m *Manager) Steer(ctx context.Context, sessionID, message string, images [
 		return err
 	}
 	ms.touch()
-	return ms.runtime.Steer(ctx, message, images)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.Steer(ctx, message, images)
 }
 
 // Abort aborts an active session's current run.
@@ -275,7 +466,11 @@ func (m *Manager) Abort(ctx context.Context, sessionID string) error {
 		return err
 	}
 	ms.touch()
-	return ms.runtime.Abort(ctx)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.Abort(ctx)
 }
 
 // Compact manually compacts an active session's context.
@@ -285,7 +480,11 @@ func (m *Manager) Compact(ctx context.Context, sessionID, customInstructions str
 		return err
 	}
 	ms.touch()
-	return ms.runtime.Compact(ctx, customInstructions)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.Compact(ctx, customInstructions)
 }
 
 // SetModel switches an active session's model.
@@ -295,7 +494,11 @@ func (m *Manager) SetModel(ctx context.Context, sessionID, providerName, modelID
 		return err
 	}
 	ms.touch()
-	return ms.runtime.SetModel(ctx, providerName, modelID)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.SetModel(ctx, providerName, modelID)
 }
 
 // SetThinkingLevel updates an active session's thinking level.
@@ -305,7 +508,11 @@ func (m *Manager) SetThinkingLevel(ctx context.Context, sessionID, level string)
 		return err
 	}
 	ms.touch()
-	return ms.runtime.SetThinkingLevel(ctx, level)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.SetThinkingLevel(ctx, level)
 }
 
 // RespondExtensionUI forwards a user's answer to a pending extension UI prompt.
@@ -315,7 +522,11 @@ func (m *Manager) RespondExtensionUI(ctx context.Context, sessionID string, resp
 		return err
 	}
 	ms.touch()
-	return ms.runtime.RespondExtensionUI(ctx, resp)
+	rt, err := ms.waitRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.RespondExtensionUI(ctx, resp)
 }
 
 // Shutdown stops the reaper and closes all active provider subprocesses.
@@ -332,10 +543,7 @@ func (m *Manager) Shutdown() {
 	m.mu.Unlock()
 
 	for _, ms := range all {
-		if ms.unsub != nil {
-			ms.unsub()
-		}
-		_ = ms.runtime.Close()
+		_ = closeManagedSession(ms, "")
 	}
 }
 
@@ -355,10 +563,7 @@ func (m *Manager) handleSessionEvent(ms *managedSession, ev protocol.ServerEvent
 	if ev.Type == "message_end" && ev.Message != nil {
 		ms.messages = append(ms.messages, *ev.Message)
 	}
-	subs := make([]func(protocol.ServerEvent), 0, len(ms.subs))
-	for _, fn := range ms.subs {
-		subs = append(subs, fn)
-	}
+	subs := snapshotSubsLocked(ms)
 	ms.mu.Unlock()
 
 	for _, fn := range subs {
@@ -367,8 +572,8 @@ func (m *Manager) handleSessionEvent(ms *managedSession, ev protocol.ServerEvent
 
 	if ev.Type == "process_exit" {
 		m.mu.Lock()
-		if cur, ok := m.sessions[ms.runtime.SessionID()]; ok && cur == ms {
-			delete(m.sessions, ms.runtime.SessionID())
+		if cur, ok := m.sessions[ms.sessionID]; ok && cur == ms {
+			delete(m.sessions, ms.sessionID)
 		}
 		m.mu.Unlock()
 	}
@@ -389,11 +594,20 @@ func (m *Manager) reapLoop() {
 
 func (m *Manager) reapIdleOnce() {
 	now := time.Now()
-	var toClose []*managedSession
+	var candidates []*managedSession
 
-	m.mu.Lock()
-	for id, ms := range m.sessions {
-		st := ms.runtime.State()
+	m.mu.RLock()
+	for _, ms := range m.sessions {
+		candidates = append(candidates, ms)
+	}
+	m.mu.RUnlock()
+
+	var toClose []*managedSession
+	for _, ms := range candidates {
+		if ms.isHydrating() {
+			continue
+		}
+		st := ms.stateSnapshot()
 		if st.IsStreaming || st.IsCompacting || st.PendingExtensionUI != nil {
 			continue
 		}
@@ -401,37 +615,58 @@ func (m *Manager) reapIdleOnce() {
 		idle := now.Sub(ms.lastActive)
 		ms.mu.RUnlock()
 		if idle >= m.cfg.IdleTimeout {
-			delete(m.sessions, id)
-			toClose = append(toClose, ms)
+			m.mu.Lock()
+			if cur, ok := m.sessions[ms.sessionID]; ok && cur == ms {
+				delete(m.sessions, ms.sessionID)
+				toClose = append(toClose, ms)
+			}
+			m.mu.Unlock()
 		}
 	}
-	m.mu.Unlock()
 
 	for _, ms := range toClose {
-		notifySessionClosed(ms, "session recycled after idle timeout")
-		if ms.unsub != nil {
-			ms.unsub()
-		}
-		_ = ms.runtime.Close()
+		_ = closeManagedSession(ms, "session recycled after idle timeout")
 	}
 }
 
-func notifySessionClosed(ms *managedSession, reason string) {
-	ms.mu.RLock()
+func closeManagedSession(ms *managedSession, notifyReason string) error {
+	ms.mu.Lock()
+	ms.closed = true
+	unsub := ms.unsub
+	ms.unsub = nil
+	rt := ms.runtime
+	cancel := ms.startCancel
+	subs := snapshotSubsLocked(ms)
+	ms.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if notifyReason != "" {
+		ev := protocol.ServerEvent{
+			Type:      "process_exit",
+			SessionID: ms.sessionID,
+			Error:     notifyReason,
+		}
+		for _, fn := range subs {
+			fn(ev)
+		}
+	}
+	if unsub != nil {
+		unsub()
+	}
+	if rt != nil {
+		return rt.Close()
+	}
+	return nil
+}
+
+func snapshotSubsLocked(ms *managedSession) []func(protocol.ServerEvent) {
 	subs := make([]func(protocol.ServerEvent), 0, len(ms.subs))
 	for _, fn := range ms.subs {
 		subs = append(subs, fn)
 	}
-	ms.mu.RUnlock()
-
-	ev := protocol.ServerEvent{
-		Type:      "process_exit",
-		SessionID: ms.runtime.SessionID(),
-		Error:     reason,
-	}
-	for _, fn := range subs {
-		fn(ev)
-	}
+	return subs
 }
 
 func (ms *managedSession) touch() {
@@ -440,12 +675,87 @@ func (ms *managedSession) touch() {
 	ms.mu.Unlock()
 }
 
-func (ms *managedSession) snapshot() protocol.SessionSnapshotResponse {
+func (ms *managedSession) isHydrating() bool {
+	select {
+	case <-ms.readyCh:
+		return false
+	default:
+		return true
+	}
+}
+
+func (ms *managedSession) matchesSessionFile(sessionFile string) bool {
+	if sessionFile == "" {
+		return false
+	}
+	if ms.sessionFile == sessionFile {
+		return true
+	}
 	ms.mu.RLock()
-	msgs := append([]protocol.ChatMessage(nil), ms.messages...)
+	rt := ms.runtime
 	ms.mu.RUnlock()
+	if rt != nil {
+		return rt.State().SessionFile == sessionFile
+	}
+	return false
+}
+
+func (ms *managedSession) stateSnapshot() protocol.ActiveSessionState {
+	ms.mu.RLock()
+	rt := ms.runtime
+	fallback := ms.initState
+	ms.mu.RUnlock()
+	if rt != nil {
+		st := rt.State()
+		st.Hydrating = false
+		return st
+	}
+	return fallback
+}
+
+func (ms *managedSession) waitRuntime(ctx context.Context) (provider.RuntimeSession, error) {
+	select {
+	case <-ms.readyCh:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	ms.mu.RLock()
+	rt := ms.runtime
+	closed := ms.closed
+	startErr := ms.startErr
+	ms.mu.RUnlock()
+	if closed {
+		return nil, ErrSessionNotFound
+	}
+	if startErr != nil {
+		return nil, startErr
+	}
+	if rt == nil {
+		return nil, ErrSessionNotFound
+	}
+	return rt, nil
+}
+
+func (ms *managedSession) pagedSnapshot(limit int) protocol.SessionSnapshotResponse {
+	ms.mu.RLock()
+	page := SliceMessagesPage(ms.messages, -1, limit, -1)
+	rt := ms.runtime
+	fallback := ms.initState
+	ms.mu.RUnlock()
+
+	var st protocol.ActiveSessionState
+	if rt != nil {
+		st = rt.State()
+		st.Hydrating = false
+	} else {
+		st = fallback
+	}
 	return protocol.SessionSnapshotResponse{
-		State:    ms.runtime.State(),
-		Messages: msgs,
+		State:         st,
+		Messages:      page.Messages,
+		StartIndex:    page.StartIndex,
+		TotalMessages: page.TotalMessages,
+		HasMore:       page.HasMore,
+		Turns:         page.Turns,
 	}
 }

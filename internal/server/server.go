@@ -117,6 +117,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/sessions/history", s.requireAuth(s.handleListHistory))
 	s.mux.HandleFunc("GET /api/sessions/active", s.requireAuth(s.handleListActive))
 	s.mux.HandleFunc("POST /api/sessions/open", s.requireAuth(s.handleOpenSession))
+	s.mux.HandleFunc("GET /api/sessions/{id}/messages", s.requireAuth(s.handleGetSessionMessages))
 	s.mux.HandleFunc("GET /api/sessions/{id}", s.requireAuth(s.handleGetSession))
 	s.mux.HandleFunc("DELETE /api/sessions/{id}", s.requireAuth(s.handleCloseSession))
 	s.mux.HandleFunc("GET /api/workspaces/dirs", s.requireAuth(s.handleListDirs))
@@ -265,6 +266,38 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleGetSessionMessages(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	before := -1
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			before = n
+		}
+	}
+	limit := manager.DefaultPageLimit
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	fromIndex := -1
+	if raw := r.URL.Query().Get("fromIndex"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			fromIndex = n
+		}
+	}
+	res, err := s.hub.GetSessionMessages(r.Context(), id, before, limit, fromIndex)
+	if err != nil {
+		if errors.Is(err, manager.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
@@ -512,12 +545,28 @@ func (c *wsClient) handleFrame(frame protocol.ClientFrame) {
 		c.subsMu.Unlock()
 
 		st := snap.State
-		c.send(protocol.ServerEvent{
-			Type:      "session_snapshot",
-			SessionID: frame.SessionID,
-			State:     &st,
-			Messages:  snap.Messages,
-		})
+		skipSafe := frame.SkipSnapshot &&
+			(frame.KnownTotalMessages == nil || *frame.KnownTotalMessages == snap.TotalMessages)
+		if skipSafe {
+			// Avoid duplicating the message payload just received from HTTP /open while still
+			// reconciling any async hydration state that completed before subscribe arrived.
+			c.send(protocol.ServerEvent{
+				Type:      "state_changed",
+				SessionID: frame.SessionID,
+				State:     &st,
+			})
+		} else {
+			c.send(protocol.ServerEvent{
+				Type:          "session_snapshot",
+				SessionID:     frame.SessionID,
+				State:         &st,
+				Messages:      snap.Messages,
+				StartIndex:    snap.StartIndex,
+				TotalMessages: snap.TotalMessages,
+				HasMore:       snap.HasMore,
+				Turns:         snap.Turns,
+			})
+		}
 		c.sendAck(frame.ReqID, frame.SessionID, nil)
 
 	case "unsubscribe":

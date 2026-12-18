@@ -90,6 +90,7 @@ type ActiveSessionState struct {
 	ThinkingLevel       string              `json:"thinkingLevel"`
 	IsStreaming         bool                `json:"isStreaming"`
 	IsCompacting        bool                `json:"isCompacting"`
+	Hydrating           bool                `json:"hydrating,omitempty"`
 	MessageCount        int                 `json:"messageCount"`
 	PendingMessageCount int                 `json:"pendingMessageCount"`
 	ContextUsage        *ContextUsage       `json:"contextUsage,omitempty"`
@@ -180,10 +181,33 @@ type OpenSessionRequest struct {
 	ThinkingLevel string `json:"thinkingLevel,omitempty"`
 }
 
+// TurnSummary is a lightweight index entry for one user turn in a session,
+// used to render the full left-edge turn minimap without transferring full history.
+type TurnSummary struct {
+	Index        int    `json:"index"`
+	MessageIndex int    `json:"messageIndex"`
+	MessageID    string `json:"messageId,omitempty"`
+	Preview      string `json:"preview"`
+}
+
 // SessionSnapshotResponse is returned by open/get session endpoints.
 type SessionSnapshotResponse struct {
-	State    ActiveSessionState `json:"state"`
-	Messages []ChatMessage      `json:"messages"`
+	State         ActiveSessionState `json:"state"`
+	Messages      []ChatMessage      `json:"messages"`
+	StartIndex    int                `json:"startIndex"`
+	TotalMessages int                `json:"totalMessages"`
+	HasMore       bool               `json:"hasMore"`
+	Turns         []TurnSummary      `json:"turns,omitempty"`
+}
+
+// SessionMessagesResponse is returned by GET /api/sessions/{id}/messages for upward pagination.
+type SessionMessagesResponse struct {
+	Messages      []ChatMessage `json:"messages"`
+	StartIndex    int           `json:"startIndex"`
+	EndIndex      int           `json:"endIndex"`
+	TotalMessages int           `json:"totalMessages"`
+	HasMore       bool          `json:"hasMore"`
+	Turns         []TurnSummary `json:"turns,omitempty"`
 }
 
 // DirEntry represents one directory in GET /api/workspaces/dirs.
@@ -205,6 +229,8 @@ type ClientFrame struct {
 	Type               string            `json:"type"`
 	ReqID              string            `json:"reqId,omitempty"`
 	SessionID          string            `json:"sessionId,omitempty"`
+	SkipSnapshot       bool              `json:"skipSnapshot,omitempty"`
+	KnownTotalMessages *int              `json:"knownTotalMessages,omitempty"`
 	Message            string            `json:"message,omitempty"`
 	Images             []ImageAttachment `json:"images,omitempty"`
 	CustomInstructions string            `json:"customInstructions,omitempty"`
@@ -227,6 +253,10 @@ type ServerEvent struct {
 	Error         string              `json:"error,omitempty"`
 	State         *ActiveSessionState `json:"state,omitempty"`
 	Messages      []ChatMessage       `json:"messages,omitempty"`
+	StartIndex    int                 `json:"startIndex,omitempty"`
+	TotalMessages int                 `json:"totalMessages,omitempty"`
+	HasMore       bool                `json:"hasMore,omitempty"`
+	Turns         []TurnSummary       `json:"turns,omitempty"`
 	Message       *ChatMessage        `json:"message,omitempty"`
 	DeltaType     string              `json:"deltaType,omitempty"`
 	ContentIndex  int                 `json:"contentIndex,omitempty"`

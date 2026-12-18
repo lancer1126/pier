@@ -90,6 +90,9 @@ func (f *fakeRemote) GetSession(_ context.Context, remoteID string) (protocol.Se
 		State: protocol.ActiveSessionState{SessionID: EncodeScopedSessionID(f.env.ID, remoteID), EnvID: f.env.ID},
 	}, nil
 }
+func (f *fakeRemote) GetSessionMessages(_ context.Context, _ string, _, _, _ int) (protocol.SessionMessagesResponse, error) {
+	return protocol.SessionMessagesResponse{Messages: []protocol.ChatMessage{}}, nil
+}
 func (f *fakeRemote) CloseSession(_ context.Context, _ string) error { return nil }
 func (f *fakeRemote) ListDirs(_ context.Context, path string) (protocol.ListDirsResponse, error) {
 	return protocol.ListDirsResponse{Path: path}, nil

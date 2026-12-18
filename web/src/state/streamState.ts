@@ -4,7 +4,9 @@ import type {
   ContentPart,
   ExtensionUIRequest,
   ServerEvent,
+  TurnSummary,
 } from "../types/protocol";
+import type { SessionMessagesPage } from "../transport/types";
 import { extractToolText } from "../lib/toolFormat";
 
 export interface ToolExecutionState {
@@ -41,6 +43,11 @@ export interface SessionStreamState {
   sessionId: string;
   state: ActiveSessionState | null;
   messages: ChatMessage[];
+  startIndex: number;
+  totalMessages: number;
+  hasMore: boolean;
+  loadingMore: boolean;
+  turns: TurnSummary[];
   streamingMessage: ChatMessage | null;
   toolStates: Record<string, ToolExecutionState>;
   compactionInfo: CompactionInfo | null;
@@ -48,6 +55,36 @@ export interface SessionStreamState {
   processExit: ProcessExitState | null;
   pendingExtensionUI: ExtensionUIRequest | null;
   lastEventAt?: number;
+}
+
+export interface InitialStreamPagination {
+  startIndex?: number;
+  totalMessages?: number;
+  hasMore?: boolean;
+  turns?: TurnSummary[];
+}
+
+export function deriveTurnsFromMessages(
+  messages: ChatMessage[],
+  startIndex = 0,
+): TurnSummary[] {
+  const turns: TurnSummary[] = [];
+  messages.forEach((msg, i) => {
+    if (msg.role !== "user") return;
+    const text = (msg.content ?? [])
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    turns.push({
+      index: turns.length,
+      messageIndex: startIndex + i,
+      messageId: msg.id,
+      preview: text.slice(0, 60) || `第 ${turns.length + 1} 轮`,
+    });
+  });
+  return turns;
 }
 
 export function cloneMessage(message: ChatMessage): ChatMessage {
@@ -63,17 +100,77 @@ export function createInitialStreamState(
   sessionId: string,
   state: ActiveSessionState | null = null,
   messages: ChatMessage[] = [],
+  pagination?: InitialStreamPagination,
 ): SessionStreamState {
+  const cloned = messages.map(cloneMessage);
+  const startIndex = pagination?.startIndex ?? 0;
+  const totalMessages =
+    pagination?.totalMessages ?? startIndex + cloned.length;
+  const hasMore = pagination?.hasMore ?? startIndex > 0;
+  const turns =
+    pagination?.turns && pagination.turns.length > 0
+      ? pagination.turns.map((t) => ({ ...t }))
+      : deriveTurnsFromMessages(cloned, startIndex);
+
   return {
     sessionId,
     state: state ? { ...state } : null,
-    messages: messages.map(cloneMessage),
+    messages: cloned,
+    startIndex,
+    totalMessages,
+    hasMore,
+    loadingMore: false,
+    turns,
     streamingMessage: null,
     toolStates: {},
     compactionInfo: null,
     retry: null,
     processExit: null,
     pendingExtensionUI: normalizePendingUI(state?.pendingExtensionUI),
+  };
+}
+
+/** Prepend an older page returned by GET /api/sessions/{id}/messages into the stream state. */
+export function prependOlderMessages(
+  current: SessionStreamState,
+  page: SessionMessagesPage,
+): SessionStreamState {
+  const incoming = page.messages.map(cloneMessage);
+  let nextMessages = current.messages;
+  let nextStartIndex = current.startIndex;
+
+  if (incoming.length > 0) {
+    if (page.endIndex <= current.startIndex) {
+      nextMessages = [...incoming, ...current.messages];
+      nextStartIndex = page.startIndex;
+    } else if (page.startIndex < current.startIndex) {
+      // Overlap guard: slice only the strictly earlier prefix.
+      const prefixCount = current.startIndex - page.startIndex;
+      nextMessages = [...incoming.slice(0, prefixCount), ...current.messages];
+      nextStartIndex = page.startIndex;
+    }
+  } else if (page.startIndex < current.startIndex) {
+    nextStartIndex = page.startIndex;
+  }
+
+  const nextTotal = Math.max(
+    current.totalMessages,
+    page.totalMessages,
+    nextStartIndex + nextMessages.length,
+  );
+  const nextTurns =
+    page.turns && page.turns.length >= current.turns.length
+      ? page.turns.map((t) => ({ ...t }))
+      : current.turns;
+
+  return {
+    ...current,
+    messages: nextMessages,
+    startIndex: nextStartIndex,
+    totalMessages: nextTotal,
+    hasMore: page.hasMore && nextStartIndex > 0,
+    loadingMore: false,
+    turns: nextTurns,
   };
 }
 
@@ -186,10 +283,45 @@ export function applyServerEvent(
   switch (event.type) {
     case "session_snapshot": {
       const state = event.state ?? current.state;
+      const cloned = (event.messages ?? []).map(cloneMessage);
+      const snapStart = event.startIndex ?? 0;
+      const currentEnd = current.startIndex + current.messages.length;
+
+      let mergedMessages = cloned;
+      let nextStartIndex = snapStart;
+      // Preserve already-loaded earlier history pages when a tail snapshot arrives (e.g. WS reconnect)
+      // and its range overlaps or is contiguous with our loaded prefix.
+      if (
+        current.messages.length > 0 &&
+        snapStart > current.startIndex &&
+        snapStart <= currentEnd
+      ) {
+        const prefixLen = snapStart - current.startIndex;
+        mergedMessages = [...current.messages.slice(0, prefixLen), ...cloned];
+        nextStartIndex = current.startIndex;
+      }
+
+      const totalMessages = Math.max(
+        event.totalMessages ?? snapStart + cloned.length,
+        nextStartIndex + mergedMessages.length,
+      );
+      const hasMore =
+        nextStartIndex === current.startIndex && nextStartIndex < snapStart
+          ? nextStartIndex > 0
+          : (event.hasMore ?? nextStartIndex > 0);
+      const turns =
+        event.turns && event.turns.length > 0
+          ? event.turns.map((t) => ({ ...t }))
+          : deriveTurnsFromMessages(mergedMessages, nextStartIndex);
       return {
         ...base,
         state: state ? { ...state } : current.state,
-        messages: (event.messages ?? []).map(cloneMessage),
+        messages: mergedMessages,
+        startIndex: nextStartIndex,
+        totalMessages,
+        hasMore,
+        loadingMore: false,
+        turns,
         streamingMessage: null,
         toolStates: {},
         compactionInfo: null,
@@ -264,10 +396,36 @@ export function applyServerEvent(
           ...p,
         }));
       }
+      const prevLen = base.messages.length;
+      const nextMessages = commitMessage(base.messages, incoming);
+      const appended = nextMessages.length > prevLen;
+      const nextTotal = appended
+        ? Math.max(base.totalMessages + 1, base.startIndex + nextMessages.length)
+        : Math.max(base.totalMessages, base.startIndex + nextMessages.length);
+      let nextTurns = base.turns;
+      if (appended && incoming.role === "user") {
+        const text = (incoming.content ?? [])
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        nextTurns = [
+          ...base.turns,
+          {
+            index: base.turns.length,
+            messageIndex: base.startIndex + nextMessages.length - 1,
+            messageId: incoming.id,
+            preview: text.slice(0, 60) || `第 ${base.turns.length + 1} 轮`,
+          },
+        ];
+      }
       return {
         ...base,
         streamingMessage: null,
-        messages: commitMessage(base.messages, incoming),
+        messages: nextMessages,
+        totalMessages: nextTotal,
+        turns: nextTurns,
       };
     }
 
@@ -414,6 +572,7 @@ export interface ToolCallView {
 
 export interface RenderMessage {
   key: string;
+  messageIndex: number;
   message: ChatMessage;
   streaming: boolean;
   toolCalls: ToolCallView[];
@@ -494,15 +653,27 @@ export function buildThreadView(stream: SessionStreamState): ThreadView {
 
   const referenced = new Set<string>();
   const renderedMessages: RenderMessage[] = [];
-  const allMessages: Array<{ message: ChatMessage; streaming: boolean }> = [];
+  const allMessages: Array<{
+    message: ChatMessage;
+    streaming: boolean;
+    messageIndex: number;
+  }> = [];
 
-  for (const message of stream.messages) {
-    if (message.role === "toolResult") continue;
-    allMessages.push({ message, streaming: false });
-  }
+  stream.messages.forEach((message, rawIdx) => {
+    if (message.role === "toolResult") return;
+    allMessages.push({
+      message,
+      streaming: false,
+      messageIndex: stream.startIndex + rawIdx,
+    });
+  });
   if (stream.streamingMessage) {
     if (stream.streamingMessage.role !== "toolResult") {
-      allMessages.push({ message: stream.streamingMessage, streaming: true });
+      allMessages.push({
+        message: stream.streamingMessage,
+        streaming: true,
+        messageIndex: stream.startIndex + stream.messages.length,
+      });
     } else if (stream.streamingMessage.toolCallId) {
       const id = stream.streamingMessage.toolCallId;
       if (!resultByCallId.has(id)) {
@@ -516,13 +687,13 @@ export function buildThreadView(stream: SessionStreamState): ThreadView {
     }
   }
 
-  allMessages.forEach(({ message, streaming }, index) => {
+  allMessages.forEach(({ message, streaming, messageIndex }) => {
     const toolCalls: ToolCallView[] = [];
     const content = message.content ?? [];
     content.forEach((part, contentIndex) => {
       if (part.type !== "toolCall") return;
       const toolCallId =
-        part.id || `pending-tool-${index}-${contentIndex}`;
+        part.id || `pending-tool-${messageIndex}-${contentIndex}`;
       referenced.add(part.id || toolCallId);
       const resultInfo = part.id
         ? resultByCallId.get(part.id)
@@ -539,7 +710,8 @@ export function buildThreadView(stream: SessionStreamState): ThreadView {
       );
     });
     renderedMessages.push({
-      key: `${message.id ?? `${message.role}-${index}`}${streaming ? "-streaming" : ""}`,
+      key: `${message.id ?? `${message.role}-${messageIndex}`}${streaming ? "-streaming" : ""}`,
+      messageIndex,
       message,
       streaming,
       toolCalls,
