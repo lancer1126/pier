@@ -1,0 +1,21 @@
+# Binaries & build outputs
+bin/
+dist/
+*.exe
+pierd
+pier
+
+# Embedded web build (rebuilt by scripts/build.sh; keep placeholder .gitkeep)
+internal/server/webdist/*
+!internal/server/webdist/.gitkeep
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local runtime & OS
+.DS_Store
+*.log
+.env
+.env.*
