@@ -103,7 +103,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
   let title: ReactNode;
   if (name === "read") {
     title = (
-      <span className="truncate font-mono text-[12px]">
+      <span className="block truncate font-mono text-[12px]">
         {path}
         {readRange ? (
           <span className="ml-2 text-[11px] text-faint">{readRange}</span>
@@ -128,7 +128,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
     );
   } else if (name === "bash") {
     title = (
-      <span className="truncate font-mono text-[12px]">
+      <span className="block truncate font-mono text-[12px]">
         <span className="mr-1.5 text-faint">$</span>
         {command || path || summarizeToolArgs(tool.toolName, tool.args)}
       </span>
@@ -172,7 +172,7 @@ export function ToolCard({ tool }: { tool: ToolCallView }) {
         >
           <ToolIcon name={name} />
         </span>
-        <span className="min-w-0 flex-1">{title}</span>
+        <span className="min-w-0 flex-1 overflow-hidden">{title}</span>
 
         {name === "bash" ? (
           running ? (

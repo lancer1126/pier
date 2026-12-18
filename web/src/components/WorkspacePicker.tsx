@@ -101,7 +101,12 @@ export function WorkspacePicker() {
         if (e.target === e.currentTarget && !submitting) setOpen(false);
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择 WSL 工作区目录"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop"
+      >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
           <div className="text-sm font-semibold text-ink">选择 WSL 工作区目录</div>
           <button

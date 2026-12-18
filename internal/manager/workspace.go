@@ -12,16 +12,21 @@ import (
 )
 
 var ignoredDirs = map[string]struct{}{
-	".git":         {},
-	"node_modules": {},
-	"dist":         {},
-	"build":        {},
-	"vendor":       {},
-	".next":        {},
-	".venv":        {},
-	"__pycache__":  {},
-	".cache":       {},
-	"target":       {},
+	".git":          {},
+	"node_modules":  {},
+	"dist":          {},
+	"build":         {},
+	"vendor":        {},
+	".next":         {},
+	".venv":         {},
+	"__pycache__":   {},
+	".cache":        {},
+	".ruff_cache":   {},
+	".pytest_cache": {},
+	".mypy_cache":   {},
+	".tox":          {},
+	".turbo":        {},
+	"target":        {},
 }
 
 // ListDirs lists subdirectories of dirPath (defaulting to $HOME), marking git repos.
