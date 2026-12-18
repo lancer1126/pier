@@ -48,10 +48,23 @@ type ImageAttachment struct {
 	Name     string `json:"name,omitempty"`
 }
 
+// EnvironmentInfo describes an available execution environment (local host or a WSL distro).
+type EnvironmentInfo struct {
+	ID        string `json:"id"`               // "local" or "wsl:<distro>"
+	Kind      string `json:"kind"`             // "windows", "linux", "wsl"
+	Label     string `json:"label"`            // Display label, e.g. "Windows 本机" / "WSL · Ubuntu-24.04"
+	Distro    string `json:"distro,omitempty"` // WSL distro name if kind == "wsl"
+	HomeDir   string `json:"homeDir,omitempty"`
+	Available bool   `json:"available"`
+	Running   bool   `json:"running,omitempty"`
+}
+
 // HistorySessionSummary is a fast disk-scanned summary of a persisted session.
 type HistorySessionSummary struct {
 	ID                 string `json:"id"`
 	Provider           string `json:"provider"`
+	EnvID              string `json:"envId,omitempty"`
+	EnvLabel           string `json:"envLabel,omitempty"`
 	SessionFile        string `json:"sessionFile"`
 	Cwd                string `json:"cwd"`
 	Title              string `json:"title"`
@@ -68,6 +81,8 @@ type HistorySessionSummary struct {
 type ActiveSessionState struct {
 	SessionID           string              `json:"sessionId"`
 	Provider            string              `json:"provider"`
+	EnvID               string              `json:"envId,omitempty"`
+	EnvLabel            string              `json:"envLabel,omitempty"`
 	Cwd                 string              `json:"cwd"`
 	SessionFile         string              `json:"sessionFile,omitempty"`
 	Title               string              `json:"title,omitempty"`
@@ -146,15 +161,18 @@ type HealthResponse struct {
 
 // BootstrapResponse is returned by GET /api/bootstrap.
 type BootstrapResponse struct {
-	Token             string   `json:"token"`
-	Distro            string   `json:"distro"`
-	HomeDir           string   `json:"homeDir"`
-	DefaultWorkspaces []string `json:"defaultWorkspaces"`
+	Token             string            `json:"token"`
+	Distro            string            `json:"distro"`
+	HomeDir           string            `json:"homeDir"`
+	DefaultWorkspaces []string          `json:"defaultWorkspaces"`
+	DefaultEnvID      string            `json:"defaultEnvId,omitempty"`
+	Environments      []EnvironmentInfo `json:"environments,omitempty"`
 }
 
 // OpenSessionRequest is the payload for POST /api/sessions/open.
 type OpenSessionRequest struct {
 	Provider      string `json:"provider,omitempty"`
+	EnvID         string `json:"envId,omitempty"`
 	Cwd           string `json:"cwd"`
 	SessionFile   string `json:"sessionFile,omitempty"`
 	Model         string `json:"model,omitempty"`

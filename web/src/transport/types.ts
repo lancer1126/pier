@@ -15,6 +15,7 @@ export type ConnectionStatus = "connected" | "reconnecting" | "disconnected";
 
 export interface OpenSessionRequest {
   provider?: string;
+  envId?: string;
   cwd: string;
   sessionFile?: string;
   model?: string;
@@ -36,13 +37,22 @@ export interface AgentTransport {
   getConnectionStatus(): ConnectionStatus;
 
   getBootstrap(): Promise<BootstrapInfo>;
-  listHistory(cwd?: string, limit?: number): Promise<HistorySessionSummary[]>;
+  listHistory(
+    cwd?: string,
+    limit?: number,
+    envId?: string,
+  ): Promise<HistorySessionSummary[]>;
   listActiveSessions(): Promise<ActiveSessionState[]>;
   openSession(req: OpenSessionRequest): Promise<SessionResponse>;
   getSession(id: string): Promise<SessionResponse>;
   closeSession(id: string): Promise<void>;
-  listDirs(path?: string): Promise<DirListing>;
-  searchFiles(cwd: string, q: string, limit?: number): Promise<string[]>;
+  listDirs(path?: string, envId?: string): Promise<DirListing>;
+  searchFiles(
+    cwd: string,
+    q: string,
+    limit?: number,
+    envId?: string,
+  ): Promise<string[]>;
 
   subscribe(sessionId: string): void;
   unsubscribe(sessionId: string): void;

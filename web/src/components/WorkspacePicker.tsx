@@ -4,12 +4,36 @@ import {
   ChevronRight,
   Folder,
   FolderGit2,
+  Laptop,
   Loader2,
+  Terminal,
   X,
 } from "lucide-react";
-import type { DirListing } from "../types/protocol";
+import type { DirListing, EnvironmentInfo } from "../types/protocol";
 import { basename } from "../lib/format";
 import { useWorkbenchStore } from "../state/workbenchStore";
+
+function parseWSLUNCPath(
+  raw: string,
+): { envId: string; linuxPath: string } | null {
+  const norm = raw.trim().replace(/\\/g, "/");
+  let rest = "";
+  if (norm.toLowerCase().startsWith("//wsl.localhost/")) {
+    rest = norm.slice("//wsl.localhost/".length);
+  } else if (norm.toLowerCase().startsWith("//wsl$/")) {
+    rest = norm.slice("//wsl$/".length);
+  } else {
+    return null;
+  }
+  const slash = rest.indexOf("/");
+  const distro = (slash >= 0 ? rest.slice(0, slash) : rest).trim();
+  if (!distro) return null;
+  const sub = slash >= 0 ? rest.slice(slash + 1).replace(/^\/+/, "") : "";
+  return {
+    envId: `wsl:${distro}`,
+    linuxPath: sub ? `/${sub}` : "/",
+  };
+}
 
 export function WorkspacePicker() {
   const open = useWorkbenchStore((s) => s.workspacePickerOpen);
@@ -18,37 +42,75 @@ export function WorkspacePicker() {
   const setOpen = useWorkbenchStore((s) => s.setWorkspacePickerOpen);
   const openNewSession = useWorkbenchStore((s) => s.openNewSession);
 
+  const environments = useMemo<EnvironmentInfo[]>(() => {
+    if (bootstrap?.environments && bootstrap.environments.length > 0) {
+      return bootstrap.environments;
+    }
+    return [
+      {
+        id: "local",
+        kind: bootstrap?.distro ? "wsl" : "linux",
+        label: bootstrap?.distro ? `WSL · ${bootstrap.distro}` : "本机环境",
+        distro: bootstrap?.distro,
+        homeDir: bootstrap?.homeDir,
+        available: true,
+        running: true,
+      },
+    ];
+  }, [bootstrap]);
+
+  const [selectedEnvId, setSelectedEnvId] = useState<string>("local");
   const [listing, setListing] = useState<DirListing | null>(null);
   const [pathInput, setPathInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const selectedEnv =
+    environments.find((e) => e.id === selectedEnvId) ?? environments[0];
+
   const recentWorkspaces = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
-    for (const path of bootstrap?.defaultWorkspaces ?? []) {
-      if (path && !seen.has(path)) {
-        seen.add(path);
-        list.push(path);
+    if (selectedEnvId === "local") {
+      for (const path of bootstrap?.defaultWorkspaces ?? []) {
+        if (path && !seen.has(path)) {
+          seen.add(path);
+          list.push(path);
+        }
       }
     }
     for (const item of history) {
+      const itemEnv = item.envId || "local";
+      if (itemEnv !== selectedEnvId) continue;
       if (item.cwd && !seen.has(item.cwd)) {
         seen.add(item.cwd);
         list.push(item.cwd);
       }
     }
     return list.slice(0, 8);
-  }, [bootstrap?.defaultWorkspaces, history]);
+  }, [bootstrap?.defaultWorkspaces, history, selectedEnvId]);
 
-  const load = async (path?: string) => {
+  const load = async (path?: string, envOverride?: string) => {
     const transport = useWorkbenchStore.getState().transport;
     if (!transport) return;
+
+    let targetEnv = envOverride ?? selectedEnvId;
+    let targetPath = path;
+
+    if (targetPath) {
+      const parsed = parseWSLUNCPath(targetPath);
+      if (parsed) {
+        targetEnv = parsed.envId;
+        targetPath = parsed.linuxPath;
+        setSelectedEnvId(parsed.envId);
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const result = await transport.listDirs(path);
+      const result = await transport.listDirs(targetPath, targetEnv);
       setListing(result);
       setPathInput(result.path);
     } catch (err) {
@@ -60,11 +122,18 @@ export function WorkspacePicker() {
 
   useEffect(() => {
     if (!open) return;
+    const defaultEnv =
+      bootstrap?.defaultEnvId || environments[0]?.id || "local";
+    setSelectedEnvId(defaultEnv);
     setListing(null);
     setError(null);
     setPathInput("");
-    const start = bootstrap?.homeDir || recentWorkspaces[0] || undefined;
-    void load(start);
+    const envObj = environments.find((e) => e.id === defaultEnv);
+    const start =
+      envObj?.homeDir ||
+      (defaultEnv === "local" ? bootstrap?.homeDir : undefined) ||
+      undefined;
+    void load(start, defaultEnv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -80,12 +149,27 @@ export function WorkspacePicker() {
   if (!open) return null;
 
   const currentPath = listing?.path || pathInput.trim();
+  const isSpecialDriveRoot = currentPath === "drives://";
+
+  const handleSwitchEnv = (nextEnvId: string) => {
+    if (nextEnvId === selectedEnvId || submitting) return;
+    setSelectedEnvId(nextEnvId);
+    setListing(null);
+    setPathInput("");
+    const envObj = environments.find((e) => e.id === nextEnvId);
+    void load(envObj?.homeDir || undefined, nextEnvId);
+  };
 
   const confirm = async () => {
-    if (!currentPath || submitting) return;
+    if (!currentPath || isSpecialDriveRoot || submitting) return;
     setSubmitting(true);
     try {
-      await openNewSession(currentPath);
+      const parsed = parseWSLUNCPath(currentPath);
+      if (parsed) {
+        await openNewSession(parsed.linuxPath, { envId: parsed.envId });
+      } else {
+        await openNewSession(currentPath, { envId: selectedEnvId });
+      }
       setOpen(false);
     } catch {
       // store already shows an error toast
@@ -104,11 +188,11 @@ export function WorkspacePicker() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="选择 WSL 工作区目录"
+        aria-label="选择工作区目录"
         className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop"
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
-          <div className="text-sm font-semibold text-ink">选择 WSL 工作区目录</div>
+          <div className="text-sm font-semibold text-ink">选择工作区目录</div>
           <button
             type="button"
             onClick={() => setOpen(false)}
@@ -117,6 +201,40 @@ export function WorkspacePicker() {
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* 环境切换器：宿主机 / WSL 发行版 */}
+        <div className="shrink-0 border-b border-line/70 bg-canvas/50 px-4 py-2.5">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-faint">
+            <span>运行环境</span>
+            <span className="normal-case font-normal">
+              支持直接粘贴 <code className="font-mono">\\wsl.localhost\...</code> 自动适配
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {environments.map((env) => {
+              const active = env.id === selectedEnvId;
+              return (
+                <button
+                  key={env.id}
+                  type="button"
+                  onClick={() => handleSwitchEnv(env.id)}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                    active
+                      ? "border-accent bg-accent-soft font-medium text-accent"
+                      : "border-line bg-panel text-muted hover:bg-elevated hover:text-ink"
+                  }`}
+                >
+                  {env.kind === "wsl" ? (
+                    <Terminal className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Laptop className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{env.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -162,7 +280,11 @@ export function WorkspacePicker() {
             <input
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
-              placeholder="/home/user/project"
+              placeholder={
+                selectedEnv?.kind === "windows"
+                  ? "D:\\CodeSpace\\project 或 \\\\wsl.localhost\\Ubuntu-24.04\\home\\..."
+                  : "/home/projects/pier"
+              }
               className="h-8 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 font-mono text-xs text-ink outline-none placeholder:text-faint focus:border-accent/60"
             />
             <button
@@ -177,7 +299,9 @@ export function WorkspacePicker() {
             {loading ? (
               <div className="flex items-center justify-center gap-2 px-3 py-8 text-xs text-muted">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                正在读取目录…
+                {selectedEnv?.kind === "wsl" && !selectedEnv.running
+                  ? `正在自动准备 ${selectedEnv.label} 环境并读取目录…`
+                  : "正在读取目录…"}
               </div>
             ) : error ? (
               <div className="px-3 py-6 text-center text-xs text-danger">
@@ -220,13 +344,13 @@ export function WorkspacePicker() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-panel/80 px-4 py-3">
           <div className="min-w-0">
             <div className="text-[10px] uppercase tracking-wider text-faint">
-              当前目录
+              当前目标 · {selectedEnv?.label || "本机"}
             </div>
             <div
               className="truncate font-mono text-[11px] text-muted"
               title={currentPath}
             >
-              {currentPath || "—"}
+              {isSpecialDriveRoot ? "请选择磁盘盘符" : currentPath || "—"}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -241,7 +365,7 @@ export function WorkspacePicker() {
             <button
               type="button"
               onClick={() => void confirm()}
-              disabled={!currentPath || loading || submitting}
+              disabled={!currentPath || isSpecialDriveRoot || loading || submitting}
               className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {submitting ? (

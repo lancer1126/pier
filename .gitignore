@@ -5,9 +5,13 @@
 /pierd
 /pier
 
-# Embedded web build (rebuilt by scripts/build.sh; keep placeholder .gitkeep)
+# Embedded web build (rebuilt by Makefile; keep placeholder .gitkeep)
 internal/server/webdist/*
 !internal/server/webdist/.gitkeep
+
+# Embedded compressed Linux pierd for all-in-one Windows pier.exe
+cmd/pier-desktop/embed/*
+!cmd/pier-desktop/embed/.gitkeep
 
 # Frontend
 web/node_modules/

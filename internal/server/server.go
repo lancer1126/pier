@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"pier/internal/hub"
 	"pier/internal/manager"
 	"pier/internal/protocol"
 )
@@ -51,15 +52,20 @@ type Config struct {
 // Server serves HTTP REST, WebSocket events, and embedded/proxied frontend assets.
 type Server struct {
 	cfg      Config
-	mgr      *manager.Manager
+	hub      *hub.Hub
 	mux      *http.ServeMux
 	upgrader websocket.Upgrader
 	devProxy *httputil.ReverseProxy
 	webFS    fs.FS
 }
 
-// New constructs a Server ready to be passed to http.Server.
+// New constructs a Server backed by a single local Manager.
 func New(cfg Config, mgr *manager.Manager) (*Server, error) {
+	return NewWithHub(cfg, hub.New(mgr))
+}
+
+// NewWithHub constructs a Server backed by a multi-environment Hub.
+func NewWithHub(cfg Config, h *hub.Hub) (*Server, error) {
 	if cfg.Version == "" {
 		cfg.Version = "0.1.0"
 	}
@@ -74,7 +80,7 @@ func New(cfg Config, mgr *manager.Manager) (*Server, error) {
 
 	s := &Server{
 		cfg:   cfg,
-		mgr:   mgr,
+		hub:   h,
 		mux:   http.NewServeMux(),
 		webFS: subFS,
 		upgrader: websocket.Upgrader{
@@ -105,6 +111,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
+	s.mux.HandleFunc("GET /api/environments", s.requireAuth(s.handleListEnvironments))
 	s.mux.HandleFunc("GET /api/sessions/history", s.requireAuth(s.handleListHistory))
 	s.mux.HandleFunc("GET /api/sessions/active", s.requireAuth(s.handleListActive))
 	s.mux.HandleFunc("POST /api/sessions/open", s.requireAuth(s.handleOpenSession))
@@ -157,6 +164,15 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Distro:            s.cfg.Distro,
 		HomeDir:           home,
 		DefaultWorkspaces: defaults,
+		DefaultEnvID:      s.hub.DefaultEnvID(),
+		Environments:      s.hub.Environments(),
+	})
+}
+
+func (s *Server) handleListEnvironments(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"defaultEnvId": s.hub.DefaultEnvID(),
+		"environments": s.hub.Environments(),
 	})
 }
 
@@ -185,6 +201,7 @@ func discoverDefaultWorkspaces(home string) []string {
 }
 
 func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
+	envID := r.URL.Query().Get("envId")
 	cwd := r.URL.Query().Get("cwd")
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -192,7 +209,7 @@ func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	items, err := s.mgr.ListHistory(r.Context(), cwd, limit)
+	items, err := s.hub.ListHistory(r.Context(), envID, cwd, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -203,8 +220,8 @@ func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": items})
 }
 
-func (s *Server) handleListActive(w http.ResponseWriter, _ *http.Request) {
-	items := s.mgr.ListActive()
+func (s *Server) handleListActive(w http.ResponseWriter, r *http.Request) {
+	items := s.hub.ListActive(r.Context())
 	if items == nil {
 		items = []protocol.ActiveSessionState{}
 	}
@@ -221,10 +238,10 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cwd is required")
 		return
 	}
-	snap, err := s.mgr.OpenSession(r.Context(), req)
+	snap, err := s.hub.OpenSession(r.Context(), req)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, manager.ErrProviderNotFound) {
+		if errors.Is(err, manager.ErrProviderNotFound) || errors.Is(err, hub.ErrEnvironmentNotFound) {
 			status = http.StatusBadRequest
 		}
 		writeError(w, status, err.Error())
@@ -235,7 +252,7 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	snap, err := s.mgr.GetSession(id)
+	snap, err := s.hub.GetSession(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, manager.ErrSessionNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -249,7 +266,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := s.mgr.CloseSession(id); err != nil {
+	if err := s.hub.CloseSession(r.Context(), id); err != nil {
 		if errors.Is(err, manager.ErrSessionNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -261,7 +278,8 @@ func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
-	res, err := manager.ListDirs(r.URL.Query().Get("path"))
+	envID := r.URL.Query().Get("envId")
+	res, err := s.hub.ListDirs(r.Context(), envID, r.URL.Query().Get("path"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -270,6 +288,7 @@ func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearchFiles(w http.ResponseWriter, r *http.Request) {
+	envID := r.URL.Query().Get("envId")
 	cwd := r.URL.Query().Get("cwd")
 	q := r.URL.Query().Get("q")
 	limit := 30
@@ -278,7 +297,7 @@ func (s *Server) handleSearchFiles(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	files, err := manager.SearchFiles(cwd, q, limit)
+	files, err := s.hub.SearchFiles(r.Context(), envID, cwd, q, limit)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -464,7 +483,7 @@ func (c *wsClient) handleFrame(frame protocol.ClientFrame) {
 		}
 		c.subsMu.Unlock()
 
-		snap, unsub, err := c.server.mgr.Subscribe(frame.SessionID, func(ev protocol.ServerEvent) {
+		snap, unsub, err := c.server.hub.Subscribe(context.Background(), frame.SessionID, func(ev protocol.ServerEvent) {
 			c.send(ev)
 		})
 		if err != nil {
@@ -504,43 +523,43 @@ func (c *wsClient) handleFrame(frame protocol.ClientFrame) {
 	case "prompt":
 		// Execute in goroutine so long-running prompts never block abort/steer/extension_ui_response/ping.
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.Prompt(context.Background(), f.SessionID, f.Message, f.Images)
+			err := c.server.hub.Prompt(context.Background(), f.SessionID, f.Message, f.Images)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "steer":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.Steer(context.Background(), f.SessionID, f.Message, f.Images)
+			err := c.server.hub.Steer(context.Background(), f.SessionID, f.Message, f.Images)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "abort":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.Abort(context.Background(), f.SessionID)
+			err := c.server.hub.Abort(context.Background(), f.SessionID)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "compact":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.Compact(context.Background(), f.SessionID, f.CustomInstructions)
+			err := c.server.hub.Compact(context.Background(), f.SessionID, f.CustomInstructions)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "set_model":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.SetModel(context.Background(), f.SessionID, f.Provider, f.ModelID)
+			err := c.server.hub.SetModel(context.Background(), f.SessionID, f.Provider, f.ModelID)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "set_thinking_level":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.SetThinkingLevel(context.Background(), f.SessionID, f.Level)
+			err := c.server.hub.SetThinkingLevel(context.Background(), f.SessionID, f.Level)
 			c.sendAck(f.ReqID, f.SessionID, err)
 		}(frame)
 
 	case "extension_ui_response":
 		go func(f protocol.ClientFrame) {
-			err := c.server.mgr.RespondExtensionUI(context.Background(), f.SessionID, protocol.ExtensionUIResponse{
+			err := c.server.hub.RespondExtensionUI(context.Background(), f.SessionID, protocol.ExtensionUIResponse{
 				ID:        f.ID,
 				Value:     f.Value,
 				Confirmed: f.Confirmed,

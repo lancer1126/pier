@@ -39,6 +39,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
 
   const state = view?.state ?? null;
   const cwd = state?.cwd ?? "";
+  const envId = state?.envId;
   const isStreaming = state?.isStreaming ?? false;
   const isCompacting = state?.isCompacting ?? false;
 
@@ -84,7 +85,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
     setMentionLoading(true);
     const timer = setTimeout(() => {
       transport
-        .searchFiles(cwd, mentionQuery, 30)
+        .searchFiles(cwd, mentionQuery, 30, envId)
         .then((files) => {
           if (cancelled) return;
           setMentionFiles(files);
@@ -101,7 +102,7 @@ export function Composer({ sessionId }: { sessionId: string }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [mentionQuery, cwd, transport]);
+  }, [mentionQuery, cwd, envId, transport]);
 
   useEffect(() => {
     const el = textareaRef.current;

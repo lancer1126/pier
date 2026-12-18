@@ -26,6 +26,8 @@ export interface TabInfo {
   title: string;
   sessionFile?: string;
   provider?: string;
+  envId?: string;
+  envLabel?: string;
   historyId?: string;
 }
 
@@ -59,7 +61,10 @@ export interface WorkbenchState {
   init: (transport: AgentTransport) => Promise<void>;
   refreshHistory: () => Promise<void>;
   openHistorySession: (summary: HistorySessionSummary) => Promise<void>;
-  openNewSession: (cwd: string, opts?: OpenSessionRequest) => Promise<void>;
+  openNewSession: (
+    cwd: string,
+    opts?: Omit<OpenSessionRequest, "cwd">,
+  ) => Promise<void>;
   setActiveTab: (sessionId: string) => void;
   closeTab: (sessionId: string, options?: { terminate?: boolean }) => Promise<void>;
   terminateSession: (sessionId: string) => Promise<void>;
@@ -270,6 +275,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       try {
         const res = await transport.openSession({
           provider: summary.provider,
+          envId: summary.envId,
           cwd: summary.cwd,
           sessionFile: summary.sessionFile,
           model: summary.model,
@@ -282,6 +288,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           title: res.state.title || summary.title || basename(summary.cwd),
           sessionFile: res.state.sessionFile || summary.sessionFile,
           provider: res.state.provider || summary.provider,
+          envId: res.state.envId || summary.envId,
+          envLabel: res.state.envLabel || summary.envLabel,
           historyId: summary.id,
         };
         set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
@@ -298,8 +306,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       try {
         const res = await transport.openSession({
           provider: "pi",
-          cwd,
           ...opts,
+          cwd,
         });
         const id = res.state.sessionId;
         const tab: TabInfo = {
@@ -308,6 +316,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           title: res.state.title || basename(cwd),
           sessionFile: res.state.sessionFile,
           provider: res.state.provider,
+          envId: res.state.envId || opts?.envId,
+          envLabel: res.state.envLabel,
         };
         set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
         transport.subscribe(id);
@@ -380,6 +390,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       if (!transport || !tab) return;
       const req: OpenSessionRequest = {
         provider: view?.state?.provider ?? tab.provider,
+        envId: view?.state?.envId ?? tab.envId,
         cwd: view?.state?.cwd ?? tab.cwd,
         sessionFile: view?.state?.sessionFile ?? tab.sessionFile,
       };
@@ -393,6 +404,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           title: res.state.title || tab.title || basename(tab.cwd),
           sessionFile: res.state.sessionFile || tab.sessionFile,
           provider: res.state.provider || tab.provider,
+          envId: res.state.envId || tab.envId,
+          envLabel: res.state.envLabel || tab.envLabel,
           historyId: tab.historyId,
         };
         if (nextId !== sessionId) transport.unsubscribe(sessionId);

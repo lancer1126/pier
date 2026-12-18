@@ -32,6 +32,9 @@ var ignoredDirs = map[string]struct{}{
 // ListDirs lists subdirectories of dirPath (defaulting to $HOME), marking git repos.
 func ListDirs(dirPath string) (protocol.ListDirsResponse, error) {
 	p := strings.TrimSpace(dirPath)
+	if isPlatformSpecialRoot(p) {
+		return listWindowsDrives(), nil
+	}
 	if p == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -77,10 +80,7 @@ func ListDirs(dirPath string) (protocol.ListDirsResponse, error) {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
 
-	parent := filepath.Dir(abs)
-	if parent == abs {
-		parent = ""
-	}
+	parent := platformParentForRoot(abs)
 	return protocol.ListDirsResponse{
 		Path:    abs,
 		Parent:  parent,

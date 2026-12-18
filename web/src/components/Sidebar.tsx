@@ -28,15 +28,34 @@ function ThemeIcon({ mode }: { mode: ThemeMode }) {
 
 function groupHistory(
   sessions: HistorySessionSummary[],
-): Array<{ cwd: string; sessions: HistorySessionSummary[] }> {
-  const groups: Array<{ cwd: string; sessions: HistorySessionSummary[] }> = [];
+): Array<{
+  key: string;
+  cwd: string;
+  envId?: string;
+  envLabel?: string;
+  sessions: HistorySessionSummary[];
+}> {
+  const groups: Array<{
+    key: string;
+    cwd: string;
+    envId?: string;
+    envLabel?: string;
+    sessions: HistorySessionSummary[];
+  }> = [];
   const map = new Map<string, HistorySessionSummary[]>();
   for (const session of sessions) {
-    let list = map.get(session.cwd);
+    const key = `${session.envId || "local"}::${session.cwd}`;
+    let list = map.get(key);
     if (!list) {
       list = [];
-      map.set(session.cwd, list);
-      groups.push({ cwd: session.cwd, sessions: list });
+      map.set(key, list);
+      groups.push({
+        key,
+        cwd: session.cwd,
+        envId: session.envId,
+        envLabel: session.envLabel,
+        sessions: list,
+      });
     }
     list.push(session);
   }
@@ -140,7 +159,10 @@ export function Sidebar() {
         <span>{connectionLabel}</span>
         <span className="text-faint">·</span>
         <span className="truncate font-mono text-[10.5px] text-faint">
-          {bootstrap?.distro ? `WSL · ${bootstrap.distro}` : "WSL"}
+          {bootstrap?.environments && bootstrap.environments.length > 1
+            ? `${bootstrap.environments.length} 个环境就绪`
+            : bootstrap?.environments?.[0]?.label ||
+              (bootstrap?.distro ? `WSL · ${bootstrap.distro}` : "本机")}
         </span>
       </div>
 
@@ -194,15 +216,24 @@ export function Sidebar() {
           </div>
         ) : (
           groups.map((group) => (
-            <div key={group.cwd} className="mt-2">
+            <div key={group.key} className="mt-2">
               <div
                 className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-muted"
-                title={group.cwd}
+                title={
+                  group.envLabel ? `${group.envLabel} · ${group.cwd}` : group.cwd
+                }
               >
                 <Folder className="h-3 w-3 shrink-0 text-faint" />
                 <span className="truncate font-medium">
                   {basename(group.cwd)}
                 </span>
+                {bootstrap?.environments &&
+                bootstrap.environments.length > 1 &&
+                group.envLabel ? (
+                  <span className="shrink-0 rounded bg-elevated px-1 py-0.5 text-[9px] text-faint">
+                    {group.envLabel.startsWith("WSL") ? "WSL" : "本机"}
+                  </span>
+                ) : null}
                 <span className="ml-auto shrink-0 text-[10px] text-faint">
                   {group.sessions.length}
                 </span>

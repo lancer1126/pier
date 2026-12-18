@@ -30,14 +30,20 @@ export function SessionMetaBar({ tab }: { tab: TabInfo }) {
   }
 
   const provider = state?.provider || tab.provider || "pi";
+  const envLabel = state?.envLabel || tab.envLabel;
   const cwd = state?.cwd || tab.cwd;
   const pending = state?.pendingMessageCount ?? 0;
 
   return (
-    <div className="flex h-8 shrink-0 items-center gap-3 border-b border-line bg-panel/50 px-4 text-[11px] text-muted">
+    <div className="flex h-8 shrink-0 items-center gap-2.5 border-b border-line bg-panel/50 px-4 text-[11px] text-muted">
       <span className="rounded border border-line bg-elevated px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-ink">
         {provider}
       </span>
+      {envLabel ? (
+        <span className="shrink-0 rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">
+          {envLabel}
+        </span>
+      ) : null}
       <span
         className="flex min-w-0 flex-1 items-center gap-1.5"
         title={cwd}

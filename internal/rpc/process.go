@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -85,7 +84,7 @@ func Start(cfg LaunchConfig) (*Process, error) {
 	} else {
 		cmd.Env = os.Environ()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -343,24 +342,18 @@ func (p *Process) StopWork(ctx context.Context, cmd map[string]any, timeout time
 	return fmt.Errorf("%w: %v", ErrStopTimedOut, err)
 }
 
-// KillGroup sends SIGKILL to the child's entire process group (-pgid).
+// KillGroup forcibly kills the child's entire process tree/group.
 func (p *Process) KillGroup() {
-	pid := p.PID()
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-	}
+	killProcessGroup(p.PID())
 }
 
-// Close gracefully shuts down the child process group (stdin close + SIGTERM -> SIGKILL).
+// Close gracefully shuts down the child process group before forcing termination.
 func (p *Process) Close() error {
 	p.writeMu.Lock()
 	_ = p.stdin.Close()
 	p.writeMu.Unlock()
 
-	pid := p.PID()
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-	}
+	terminateProcessGroup(p.PID())
 
 	select {
 	case <-p.done:

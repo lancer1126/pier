@@ -38,9 +38,21 @@ export interface ImageAttachment {
   name?: string;
 }
 
+export interface EnvironmentInfo {
+  id: string;
+  kind: "windows" | "linux" | "wsl" | string;
+  label: string;
+  distro?: string;
+  homeDir?: string;
+  available: boolean;
+  running?: boolean;
+}
+
 export interface HistorySessionSummary {
   id: string;
   provider: ProviderID;
+  envId?: string;
+  envLabel?: string;
   sessionFile: string;
   cwd: string;
   title: string;
@@ -77,6 +89,8 @@ export interface ExtensionUIResponse {
 export interface ActiveSessionState {
   sessionId: string;
   provider: ProviderID;
+  envId?: string;
+  envLabel?: string;
   cwd: string;
   sessionFile?: string;
   title?: string;
@@ -122,6 +136,8 @@ export interface BootstrapInfo {
   distro: string;
   homeDir: string;
   defaultWorkspaces: string[];
+  defaultEnvId?: string;
+  environments?: EnvironmentInfo[];
 }
 
 export interface DirEntry {

@@ -3,6 +3,7 @@ import type {
   BootstrapInfo,
   ClientFrame,
   DirListing,
+  EnvironmentInfo,
   ExtensionUIResponse,
   HistorySessionSummary,
   ImageAttachment,
@@ -31,6 +32,8 @@ interface RawBootstrap {
   distro?: string;
   homeDir?: string;
   defaultWorkspaces?: string[];
+  defaultEnvId?: string;
+  environments?: EnvironmentInfo[];
 }
 
 export class HttpWsTransport implements AgentTransport {
@@ -160,6 +163,12 @@ export class HttpWsTransport implements AgentTransport {
             distro: raw.distro ?? "",
             homeDir: raw.homeDir ?? "",
             defaultWorkspaces: raw.defaultWorkspaces ?? [],
+            ...(raw.defaultEnvId !== undefined
+              ? { defaultEnvId: raw.defaultEnvId }
+              : {}),
+            ...(raw.environments !== undefined
+              ? { environments: raw.environments }
+              : {}),
           };
           this.bootstrap = info;
           return info;
@@ -184,6 +193,12 @@ export class HttpWsTransport implements AgentTransport {
         distro: raw.distro ?? "",
         homeDir: raw.homeDir ?? "",
         defaultWorkspaces: raw.defaultWorkspaces ?? [],
+        ...(raw.defaultEnvId !== undefined
+          ? { defaultEnvId: raw.defaultEnvId }
+          : {}),
+        ...(raw.environments !== undefined
+          ? { environments: raw.environments }
+          : {}),
       };
       this.token = info.token;
       this.bootstrap = info;
@@ -240,8 +255,13 @@ export class HttpWsTransport implements AgentTransport {
 
   /* ----------------------------- REST API ----------------------------- */
 
-  async listHistory(cwd?: string, limit = 100): Promise<HistorySessionSummary[]> {
+  async listHistory(
+    cwd?: string,
+    limit = 100,
+    envId?: string,
+  ): Promise<HistorySessionSummary[]> {
     const params = new URLSearchParams();
+    if (envId) params.set("envId", envId);
     if (cwd) params.set("cwd", cwd);
     if (limit) params.set("limit", String(limit));
     const qs = params.toString();
@@ -278,8 +298,9 @@ export class HttpWsTransport implements AgentTransport {
     );
   }
 
-  async listDirs(path?: string): Promise<DirListing> {
+  async listDirs(path?: string, envId?: string): Promise<DirListing> {
     const params = new URLSearchParams();
+    if (envId) params.set("envId", envId);
     if (path) params.set("path", path);
     const qs = params.toString();
     return this.apiGet<DirListing>(
@@ -287,8 +308,14 @@ export class HttpWsTransport implements AgentTransport {
     );
   }
 
-  async searchFiles(cwd: string, q: string, limit = 30): Promise<string[]> {
+  async searchFiles(
+    cwd: string,
+    q: string,
+    limit = 30,
+    envId?: string,
+  ): Promise<string[]> {
     const params = new URLSearchParams();
+    if (envId) params.set("envId", envId);
     params.set("cwd", cwd);
     params.set("q", q);
     params.set("limit", String(limit));

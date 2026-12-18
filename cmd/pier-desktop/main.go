@@ -2,49 +2,48 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
-	"html"
 	"log"
-	"net/url"
+	"net"
+	"net/http"
 	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"pier/internal/hub"
+	"pier/internal/manager"
+	"pier/internal/protocol"
+	"pier/internal/provider/pi"
+	"pier/internal/server"
 )
 
+const version = "0.2.0"
+
 func main() {
-	defaultURL := os.Getenv("PIER_URL")
-	if defaultURL == "" {
-		defaultURL = "http://127.0.0.1:19520"
+	defaultAddr := os.Getenv("PIER_ADDR")
+	if defaultAddr == "" {
+		defaultAddr = "127.0.0.1:19520"
 	}
 
-	daemonURL := flag.String("url", defaultURL, "WSL pierd HTTP URL")
-	distro := flag.String("distro", os.Getenv("PIER_WSL_DISTRO"), "WSL distro name (empty = default distro)")
-	daemonBin := flag.String("daemon-bin", os.Getenv("PIER_DAEMON_BIN"), "pierd binary path inside WSL")
-	noAutoStart := flag.Bool("no-autostart", false, "do not invoke wsl.exe to start pierd automatically")
+	addr := flag.String("addr", defaultAddr, "local Hub listen address")
+	idleTimeout := flag.Duration("idle-timeout", 15*time.Minute, "idle session recycle timeout")
+	piCmd := flag.String("pi-cmd", "", "override local host pi CLI executable path")
 	flag.Parse()
 
-	cfg := daemonConfig{
-		URL:       *daemonURL,
-		Distro:    *distro,
-		DaemonBin: *daemonBin,
+	targetURL, cleanup, err := startOrAttachHub(*addr, *idleTimeout, *piCmd)
+	if err != nil {
+		log.Fatalf("start pier hub: %v", err)
 	}
+	defer cleanup()
 
 	mygo.App.WhenReady(func() {
-		targetURL := cfg.URL
-		if !*noAutoStart {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			err := ensureDaemon(ctx, cfg)
-			cancel()
-			if err != nil {
-				log.Printf("ensureDaemon error: %v", err)
-				targetURL = errorDataURL(cfg.URL, err)
-			}
-		}
-
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Pier",
+			Title:     "Pier · 栈桥",
 			Width:     1280,
 			Height:    840,
 			MinWidth:  800,
@@ -59,19 +58,97 @@ func main() {
 	}
 }
 
-func errorDataURL(target string, err error) string {
-	page := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="zh-CN">
-<head><meta charset="UTF-8"><title>Pier — Daemon 未就绪</title></head>
-<body style="margin:0;padding:40px;font-family:system-ui,-apple-system,sans-serif;background:#111214;color:#eceef2;line-height:1.6;">
-  <div style="max-width:560px;margin:10vh auto;padding:24px;border-radius:12px;border:1px solid #262930;background:#1a1c20;">
-    <h2 style="margin:0 0 8px;font-size:18px;">无法连接到 WSL Pier Daemon</h2>
-    <p style="margin:0 0 12px;color:#8b919e;font-size:14px;">目标地址：<code>%s</code></p>
-    <pre style="padding:12px;border-radius:8px;background:#0d0e11;color:#f87171;font-size:12px;white-space:pre-wrap;overflow:auto;">%s</pre>
-    <p style="margin:14px 0 0;color:#8b919e;font-size:13px;">请确认已在 WSL 中安装 <code>~/.local/bin/pierd</code>，或查看 WSL 内 <code>/tmp/pierd.log</code>。</p>
-    <button onclick="location.href='%s'" style="margin-top:16px;padding:8px 16px;border-radius:6px;border:none;background:#5e6ad2;color:#fff;cursor:pointer;font-size:13px;">重试连接</button>
-  </div>
-</body>
-</html>`, html.EscapeString(target), html.EscapeString(err.Error()), html.EscapeString(target))
-	return "data:text/html;charset=utf-8," + url.PathEscape(page)
+func startOrAttachHub(addr string, idleTimeout time.Duration, piCmd string) (string, func(), error) {
+	baseURL := "http://" + addr
+	if isHealthy(baseURL) {
+		return baseURL, func() {}, nil
+	}
+
+	token, err := server.LoadOrCreateToken("")
+	if err != nil {
+		return "", nil, fmt.Errorf("load auth token: %w", err)
+	}
+
+	localPi := pi.NewProvider(pi.Config{Command: piCmd})
+	localMgr := manager.New(manager.Config{
+		DefaultProvider: pi.ProviderName,
+		IdleTimeout:     idleTimeout,
+	}, localPi)
+
+	var remotes []hub.RemoteBackend
+	if runtime.GOOS == "windows" {
+		pierdGZ := loadEmbeddedPierdGZ()
+		distros := hub.DiscoverWSLDistros(context.Background())
+		for _, distro := range distros {
+			remotes = append(remotes, hub.NewWSLBackend(hub.WSLBackendConfig{
+				Distro:  distro,
+				PierdGZ: pierdGZ,
+			}))
+		}
+	}
+
+	h := hub.New(localMgr, remotes...)
+	srv, err := server.NewWithHub(server.Config{
+		Version: version,
+		Distro:  os.Getenv("WSL_DISTRO_NAME"),
+		Token:   token,
+	}, h)
+	if err != nil {
+		h.Shutdown()
+		return "", nil, fmt.Errorf("init hub server: %w", err)
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		// Fallback to an ephemeral localhost port if default port is taken by another service.
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			h.Shutdown()
+			return "", nil, fmt.Errorf("listen localhost: %w", err)
+		}
+	}
+
+	httpServer := &http.Server{
+		Handler:           srv,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		if serr := httpServer.Serve(ln); serr != nil && serr != http.ErrServerClosed {
+			log.Printf("pier hub server stopped: %v", serr)
+		}
+	}()
+
+	// Non-blocking warmup of the primary WSL distro so the window opens instantaneously.
+	warmupCtx, warmupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	h.WarmupDefaultRemote(warmupCtx)
+
+	actualURL := "http://" + ln.Addr().String()
+	cleanup := func() {
+		warmupCancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(ctx)
+		h.Shutdown()
+	}
+	return actualURL, cleanup, nil
+}
+
+func isHealthy(baseURL string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/health", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := (&http.Client{Timeout: 600 * time.Millisecond}).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var hr protocol.HealthResponse
+	return json.NewDecoder(resp.Body).Decode(&hr) == nil && hr.OK
 }
