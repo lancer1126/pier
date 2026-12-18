@@ -1,0 +1,640 @@
+import { create } from "zustand";
+import type {
+  BootstrapInfo,
+  ExtensionUIResponse,
+  HistorySessionSummary,
+  ImageAttachment,
+  ServerEvent,
+  ThinkingLevel,
+} from "../types/protocol";
+import type {
+  AgentTransport,
+  ConnectionStatus,
+  OpenSessionRequest,
+  SessionResponse,
+} from "../transport/types";
+import {
+  applyServerEvent,
+  createInitialStreamState,
+  type SessionStreamState,
+} from "./streamState";
+import { basename, makeId } from "../lib/format";
+
+export interface TabInfo {
+  sessionId: string;
+  cwd: string;
+  title: string;
+  sessionFile?: string;
+  provider?: string;
+  historyId?: string;
+}
+
+export type ToastLevel = "info" | "warning" | "error" | "success" | string;
+
+export interface ToastItem {
+  id: string;
+  level: ToastLevel;
+  message: string;
+  title?: string;
+}
+
+export interface WorkbenchState {
+  transport: AgentTransport | null;
+  connection: ConnectionStatus;
+  bootstrap: BootstrapInfo | null;
+  initializing: boolean;
+
+  tabs: TabInfo[];
+  activeTabId: string | null;
+  sessions: Record<string, SessionStreamState>;
+
+  history: HistorySessionSummary[];
+  historyLoading: boolean;
+
+  sidebarCollapsed: boolean;
+  workspacePickerOpen: boolean;
+  commandPaletteOpen: boolean;
+  toasts: ToastItem[];
+
+  init: (transport: AgentTransport) => Promise<void>;
+  refreshHistory: () => Promise<void>;
+  openHistorySession: (summary: HistorySessionSummary) => Promise<void>;
+  openNewSession: (cwd: string, opts?: OpenSessionRequest) => Promise<void>;
+  setActiveTab: (sessionId: string) => void;
+  closeTab: (sessionId: string, options?: { terminate?: boolean }) => Promise<void>;
+  terminateSession: (sessionId: string) => Promise<void>;
+  recoverSession: (sessionId: string) => Promise<void>;
+
+  sendMessage: (
+    sessionId: string,
+    message: string,
+    images?: ImageAttachment[],
+  ) => void;
+  steer: (
+    sessionId: string,
+    message: string,
+    images?: ImageAttachment[],
+  ) => void;
+  abort: (sessionId: string) => void;
+  compact: (sessionId: string, customInstructions?: string) => void;
+  setModel: (sessionId: string, provider: string, modelId: string) => void;
+  setThinkingLevel: (sessionId: string, level: ThinkingLevel) => void;
+  respondExtensionUI: (
+    sessionId: string,
+    response: ExtensionUIResponse,
+  ) => void;
+
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebar: () => void;
+  setWorkspacePickerOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+
+  addToast: (level: ToastLevel, message: string, title?: string) => void;
+  dismissToast: (id: string) => void;
+  handleServerEvent: (event: ServerEvent) => void;
+}
+
+let detachTransport: (() => void) | null = null;
+
+function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "string" && err) return err;
+  return fallback;
+}
+
+export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
+  const addToast = (level: ToastLevel, message: string, title?: string) => {
+    if (!message && !title) return;
+    const toast: ToastItem = {
+      id: makeId("toast"),
+      level,
+      message: message || title || "",
+      title,
+    };
+    set((state) => ({ toasts: [...state.toasts, toast].slice(-6) }));
+  };
+
+  const upsertTab = (
+    state: WorkbenchState,
+    nextTab: TabInfo,
+    response: SessionResponse,
+    replaceSessionId?: string,
+  ): Partial<WorkbenchState> => {
+    const id = nextTab.sessionId;
+    let tabs = state.tabs;
+    if (replaceSessionId && replaceSessionId !== id) {
+      tabs = tabs.filter((tab) => tab.sessionId !== replaceSessionId);
+    }
+    const existingIndex = tabs.findIndex((tab) => tab.sessionId === id);
+    if (existingIndex >= 0) {
+      const copy = tabs.slice();
+      copy[existingIndex] = { ...copy[existingIndex], ...nextTab };
+      tabs = copy;
+    } else {
+      tabs = [...tabs, nextTab];
+    }
+    const sessions = { ...state.sessions };
+    if (replaceSessionId && replaceSessionId !== id) {
+      delete sessions[replaceSessionId];
+    }
+    sessions[id] = createInitialStreamState(id, response.state, response.messages);
+    const activeTabId =
+      state.activeTabId === replaceSessionId || state.activeTabId === null
+        ? id
+        : state.activeTabId;
+    return {
+      tabs,
+      sessions,
+      activeTabId: state.activeTabId === replaceSessionId ? id : activeTabId,
+    };
+  };
+
+  return {
+    transport: null,
+    connection: "disconnected",
+    bootstrap: null,
+    initializing: false,
+    tabs: [],
+    activeTabId: null,
+    sessions: {},
+    history: [],
+    historyLoading: false,
+    sidebarCollapsed: false,
+    workspacePickerOpen: false,
+    commandPaletteOpen: false,
+    toasts: [],
+
+    async init(transport) {
+      if (detachTransport) {
+        detachTransport();
+        detachTransport = null;
+      }
+      const offEvent = transport.onEvent((event) => {
+        get().handleServerEvent(event);
+      });
+      const offConnection = transport.onConnectionChange((status) => {
+        set({ connection: status });
+      });
+      detachTransport = () => {
+        offEvent();
+        offConnection();
+      };
+
+      set({
+        transport,
+        connection: transport.getConnectionStatus(),
+        initializing: true,
+      });
+      transport.connect();
+
+      try {
+        const bootstrap = await transport.getBootstrap();
+        set({ bootstrap });
+      } catch (err) {
+        addToast("error", errorMessage(err, "无法连接 Pier Daemon"));
+      }
+
+      const historyPromise = get().refreshHistory();
+
+      try {
+        const activeSessions = await transport.listActiveSessions();
+        for (const active of activeSessions) {
+          if (!active || !active.sessionId) continue;
+          const existing = get().tabs.find(
+            (tab) => tab.sessionId === active.sessionId,
+          );
+          if (existing) {
+            transport.subscribe(active.sessionId);
+            continue;
+          }
+          const tab: TabInfo = {
+            sessionId: active.sessionId,
+            cwd: active.cwd,
+            title: active.title || basename(active.cwd),
+            sessionFile: active.sessionFile,
+            provider: active.provider,
+          };
+          set((win) => {
+            const updated = upsertTab(win, tab, {
+              state: active,
+              messages: [],
+            });
+            return {
+              ...updated,
+              activeTabId: win.activeTabId ?? active.sessionId,
+            };
+          });
+          transport.subscribe(active.sessionId);
+        }
+      } catch {
+        // Active session discovery is best-effort.
+      }
+
+      await historyPromise;
+      set({ initializing: false });
+    },
+
+    async refreshHistory() {
+      const transport = get().transport;
+      if (!transport) return;
+      set({ historyLoading: true });
+      try {
+        const sessions = await transport.listHistory();
+        set({ history: sessions });
+      } catch (err) {
+        addToast("error", errorMessage(err, "加载历史会话失败"));
+      } finally {
+        set({ historyLoading: false });
+      }
+    },
+
+    async openHistorySession(summary) {
+      const state = get();
+      const existing = state.tabs.find(
+        (tab) =>
+          (summary.sessionFile && tab.sessionFile === summary.sessionFile) ||
+          (tab.historyId === summary.id && tab.cwd === summary.cwd),
+      );
+      if (existing) {
+        set({ activeTabId: existing.sessionId });
+        state.transport?.subscribe(existing.sessionId);
+        return;
+      }
+      const transport = state.transport;
+      if (!transport) return;
+      try {
+        const res = await transport.openSession({
+          provider: summary.provider,
+          cwd: summary.cwd,
+          sessionFile: summary.sessionFile,
+          model: summary.model,
+          thinkingLevel: summary.thinkingLevel,
+        });
+        const id = res.state.sessionId;
+        const tab: TabInfo = {
+          sessionId: id,
+          cwd: res.state.cwd || summary.cwd,
+          title: res.state.title || summary.title || basename(summary.cwd),
+          sessionFile: res.state.sessionFile || summary.sessionFile,
+          provider: res.state.provider || summary.provider,
+          historyId: summary.id,
+        };
+        set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
+        transport.subscribe(id);
+        void get().refreshHistory();
+      } catch (err) {
+        addToast("error", errorMessage(err, "打开历史会话失败"));
+      }
+    },
+
+    async openNewSession(cwd, opts) {
+      const transport = get().transport;
+      if (!transport) return;
+      try {
+        const res = await transport.openSession({
+          provider: "pi",
+          cwd,
+          ...opts,
+        });
+        const id = res.state.sessionId;
+        const tab: TabInfo = {
+          sessionId: id,
+          cwd: res.state.cwd || cwd,
+          title: res.state.title || basename(cwd),
+          sessionFile: res.state.sessionFile,
+          provider: res.state.provider,
+        };
+        set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
+        transport.subscribe(id);
+        void get().refreshHistory();
+      } catch (err) {
+        addToast("error", errorMessage(err, "创建会话失败"));
+        throw err;
+      }
+    },
+
+    setActiveTab(sessionId) {
+      if (get().tabs.some((tab) => tab.sessionId === sessionId)) {
+        set({ activeTabId: sessionId });
+      }
+    },
+
+    async closeTab(sessionId, options) {
+      const state = get();
+      const transport = state.transport;
+      const tabs = state.tabs;
+      const index = tabs.findIndex((tab) => tab.sessionId === sessionId);
+      const closingTab = index >= 0 ? tabs[index] : null;
+      transport?.unsubscribe(sessionId);
+
+      if (options?.terminate && transport) {
+        try {
+          await transport.closeSession(sessionId);
+        } catch (err) {
+          addToast("error", errorMessage(err, "释放会话进程失败"));
+        }
+      }
+
+      set((win) => {
+        const remaining = win.tabs.filter((tab) => tab.sessionId !== sessionId);
+        const sessions = { ...win.sessions };
+        delete sessions[sessionId];
+        let activeTabId = win.activeTabId;
+        if (activeTabId === sessionId) {
+          const previous = index > 0 ? tabs[index - 1] : null;
+          const next = index >= 0 ? tabs[index + 1] : null;
+          const candidate =
+            (previous && previous.sessionId !== sessionId
+              ? previous.sessionId
+              : null) ??
+            (next && next.sessionId !== sessionId ? next.sessionId : null) ??
+            remaining[remaining.length - 1]?.sessionId ??
+            null;
+          activeTabId = remaining.some((tab) => tab.sessionId === candidate)
+            ? candidate
+            : null;
+        }
+        return { tabs: remaining, sessions, activeTabId };
+      });
+
+      if (closingTab && options?.terminate) {
+        void get().refreshHistory();
+      }
+    },
+
+    async terminateSession(sessionId) {
+      await get().closeTab(sessionId, { terminate: true });
+      addToast("info", "会话进程已释放，历史记录仍保留在磁盘");
+    },
+
+    async recoverSession(sessionId) {
+      const state = get();
+      const transport = state.transport;
+      const tab = state.tabs.find((t) => t.sessionId === sessionId);
+      const view = state.sessions[sessionId];
+      if (!transport || !tab) return;
+      const req: OpenSessionRequest = {
+        provider: view?.state?.provider ?? tab.provider,
+        cwd: view?.state?.cwd ?? tab.cwd,
+        sessionFile: view?.state?.sessionFile ?? tab.sessionFile,
+      };
+      try {
+        const res = await transport.openSession(req);
+        const nextId = res.state.sessionId;
+        const wasActive = get().activeTabId === sessionId;
+        const nextTab: TabInfo = {
+          sessionId: nextId,
+          cwd: res.state.cwd || tab.cwd,
+          title: res.state.title || tab.title || basename(tab.cwd),
+          sessionFile: res.state.sessionFile || tab.sessionFile,
+          provider: res.state.provider || tab.provider,
+          historyId: tab.historyId,
+        };
+        if (nextId !== sessionId) transport.unsubscribe(sessionId);
+        set((win) => {
+          const updated = upsertTab(win, nextTab, res, sessionId);
+          return {
+            ...updated,
+            activeTabId: wasActive ? nextId : win.activeTabId,
+          };
+        });
+        transport.subscribe(nextId);
+        void get().refreshHistory();
+      } catch (err) {
+        addToast("error", errorMessage(err, "恢复会话失败"));
+      }
+    },
+
+    sendMessage(sessionId, message, images) {
+      const transport = get().transport;
+      if (!transport) return;
+      const view = get().sessions[sessionId];
+      const trimmed = message.trim();
+      if (!trimmed && (!images || images.length === 0)) return;
+
+      const compactMatch = /^\/compact(?:\s+([\s\S]*))?$/.exec(trimmed);
+      if (compactMatch && (!images || images.length === 0)) {
+        transport.compact(sessionId, compactMatch[1]?.trim() || undefined);
+        return;
+      }
+
+      if (view?.state?.isStreaming) {
+        transport.steer(sessionId, message, images);
+      } else {
+        transport.prompt(sessionId, message, images);
+      }
+    },
+
+    steer(sessionId, message, images) {
+      get().transport?.steer(sessionId, message, images);
+    },
+
+    abort(sessionId) {
+      get().transport?.abort(sessionId);
+    },
+
+    compact(sessionId, customInstructions) {
+      get().transport?.compact(sessionId, customInstructions);
+    },
+
+    setModel(sessionId, provider, modelId) {
+      const transport = get().transport;
+      if (!transport) return;
+      transport.setModel(sessionId, provider, modelId);
+      set((state) => {
+        const view = state.sessions[sessionId];
+        if (!view?.state) return state;
+        const available = view.state.availableModels ?? [];
+        const model =
+          available.find(
+            (m) => m.provider === provider && m.id === modelId,
+          ) ?? { provider, id: modelId };
+        return {
+          sessions: {
+            ...state.sessions,
+            [sessionId]: {
+              ...view,
+              state: { ...view.state, model },
+            },
+          },
+        };
+      });
+    },
+
+    setThinkingLevel(sessionId, level) {
+      const transport = get().transport;
+      if (!transport) return;
+      transport.setThinkingLevel(sessionId, level);
+      set((state) => {
+        const view = state.sessions[sessionId];
+        if (!view?.state) return state;
+        return {
+          sessions: {
+            ...state.sessions,
+            [sessionId]: {
+              ...view,
+              state: { ...view.state, thinkingLevel: level },
+            },
+          },
+        };
+      });
+    },
+
+    respondExtensionUI(sessionId, response) {
+      const transport = get().transport;
+      if (!transport) return;
+      transport.respondExtensionUI(sessionId, response);
+      set((state) => {
+        const view = state.sessions[sessionId];
+        if (!view) return state;
+        if (
+          view.pendingExtensionUI &&
+          view.pendingExtensionUI.id !== response.id &&
+          view.state?.pendingExtensionUI &&
+          view.state.pendingExtensionUI.id !== response.id
+        ) {
+          return state;
+        }
+        return {
+          sessions: {
+            ...state.sessions,
+            [sessionId]: {
+              ...view,
+              pendingExtensionUI: null,
+              state: view.state
+                ? { ...view.state, pendingExtensionUI: null }
+                : null,
+            },
+          },
+        };
+      });
+    },
+
+    setSidebarCollapsed(collapsed) {
+      set({ sidebarCollapsed: collapsed });
+    },
+
+    toggleSidebar() {
+      set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
+    },
+
+    setWorkspacePickerOpen(open) {
+      set({ workspacePickerOpen: open });
+    },
+
+    setCommandPaletteOpen(open) {
+      set({ commandPaletteOpen: open });
+    },
+
+    addToast(level, message, title) {
+      addToast(level, message, title);
+    },
+
+    dismissToast(id) {
+      set((state) => ({
+        toasts: state.toasts.filter((toast) => toast.id !== id),
+      }));
+    },
+
+    handleServerEvent(event) {
+      if (!event || typeof event.type !== "string") return;
+      if (event.type === "pong") return;
+      if (event.type === "ack" && event.ok === false) {
+        addToast("error", event.error || "命令执行失败");
+        return;
+      }
+      if (
+        event.type === "extension_ui_request" &&
+        event.request?.method === "notify"
+      ) {
+        addToast(
+          event.request.level || "info",
+          event.request.message || event.request.title || "",
+          event.request.title && event.request.message
+            ? event.request.title
+            : undefined,
+        );
+        return;
+      }
+
+      const sessionId = event.sessionId;
+      if (!sessionId) return;
+
+      set((state) => {
+        const view = state.sessions[sessionId];
+        if (!view) return state;
+        const nextView = applyServerEvent(view, event);
+        const sessions = { ...state.sessions, [sessionId]: nextView };
+
+        const tab = state.tabs.find((t) => t.sessionId === sessionId);
+        let tabs = state.tabs;
+        if (
+          tab &&
+          nextView.state?.title &&
+          nextView.state.title !== tab.title
+        ) {
+          tabs = state.tabs.map((t) =>
+            t.sessionId === sessionId
+              ? { ...t, title: nextView.state?.title || t.title }
+              : t,
+          );
+        }
+
+        let history = state.history;
+        const affectsHistory =
+          event.type === "state_changed" ||
+          event.type === "session_snapshot" ||
+          event.type === "agent_start" ||
+          event.type === "agent_end" ||
+          event.type === "agent_settled" ||
+          event.type === "process_exit" ||
+          event.type === "compaction_start" ||
+          event.type === "compaction_end" ||
+          event.type === "message_end";
+        if (affectsHistory && history.length > 0) {
+          const nextStreaming = nextView.state?.isStreaming ?? false;
+          history = history.map((item) => {
+            const matchesTab =
+              tab &&
+              ((tab.sessionFile && item.sessionFile === tab.sessionFile) ||
+                (tab.historyId && item.id === tab.historyId) ||
+                (item.cwd === tab.cwd && !tab.sessionFile && !tab.historyId));
+            if (matchesTab) {
+              return {
+                ...item,
+                isActive: true,
+                isRunning: nextStreaming,
+                title: nextView.state?.title || item.title,
+              };
+            }
+            return item;
+          });
+        }
+
+        return { sessions, tabs, history };
+      });
+    },
+  };
+});
+
+export function resetWorkbenchStore(): void {
+  if (detachTransport) {
+    detachTransport();
+    detachTransport = null;
+  }
+  useWorkbenchStore.setState({
+    transport: null,
+    connection: "disconnected",
+    bootstrap: null,
+    initializing: false,
+    tabs: [],
+    activeTabId: null,
+    sessions: {},
+    history: [],
+    historyLoading: false,
+    sidebarCollapsed: false,
+    workspacePickerOpen: false,
+    commandPaletteOpen: false,
+    toasts: [],
+  });
+}
