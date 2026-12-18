@@ -1,122 +1,55 @@
-# AGENTS.md — Pier 开发指南
+# AGENTS.md — pier 开发指南
 
-本文件记录 **Pier** 的定位、技术选型、核心架构约定与参考资料。项目当前处于规划初期（尚未初始化框架），后续编写代码或演进架构时请以此文件为基准。
-
----
-
-## 1. 项目定位
-
-**Pier**（栈桥）是一个面向个人日常开发的**极简、轻量桌面端 Coding Agent 工作台**，运行在 **Windows 11** 桌面，主要连接 **WSL（Linux）** 中本机安装的命令行 Coding Agent。
-
-核心原则：
-
-- **极致轻量，拒绝 Electron**：安装包与常驻内存尽可能小，启动迅速。
-- **界面简洁克制**：替代不习惯的 TUI，聚焦对话流、工具调用/Diff 展示、多会话切换与高频控制，不做臃肿堆砌。
-- **不绑定单一 Agent**：首发接入本机安装的 **Pi**（`pi`），但命名、目录结构、协议层与 UI 状态均按多 Provider 抽象设计，便于后续扩展支持 Claude Code、Codex、OpenCode、Oh My Pi 等其他 Agent。
+本文件记录 **pier** 的项目定位、核心架构、常用命令与工程红线，供后续开发与维护遵循。完整目录结构与 HTTP/WS 协议契约见 `docs/architecture.md`。
 
 ---
 
-## 2. 技术选型与总体架构
+## 1. 项目定位与命名约定
 
-### 2.1 桌面框架：`MyGo`（WebView2 模式）
-
-- 选用 **`egoist/mygo`**（纯 Go、零 CGO `CGO_ENABLED=0`），在 Win11 上通过 Win32/COM 系统调用直接复用系统内置的 **Microsoft Edge WebView2**（Chromium 内核）。
-- **明确采用 WebView2 + 现代 Web 前端模式**，不选用纯 Go GPU 原生 UI 模式：聊天/开发类客户端的核心体验在流式 Markdown、代码高亮、Diff 视图、文本选区与中文 IME 输入，WebView2 的开发效率与交互质量远高于纯原生手搓；同时因为只面向 Win11 单平台，不存在 Tauri 在 macOS/Linux 上饱受诟病的 WebKit 兼容性割裂问题。
-- **前端通信解耦**：前端不直接把业务逻辑写死在任何桌面框架的私有 IPC 上，应抽出一层薄的 `AgentTransport` 接口（如 `send()` / `onEvent()`），确保前端与底层框架/传输方式解耦。
-
-### 2.2 核心运行架构：WSL Daemon + Win11 轻壳（C/S 分离）
-
-**不从 Win11 桌面端直接为每个会话 `spawn("wsl.exe", ...)`**，而是采用与成熟项目 Paseo 一致的 **WSL 内常驻 Daemon + Win11 轻壳通过本地网络通信** 架构：
-
-1. **WSL 侧：极简本地 Daemon（Go）**
-   - 直接运行在 WSL（Linux）环境中，监听 `127.0.0.1:<port>`，提供 HTTP + WebSocket 接口（依赖 WSL2 自动 `localhost` 端口转发供 Win11 访问）。
-   - 在原生 Linux 环境下直接拉起各 Agent CLI 子进程、原生读写 `~/.pi/agent/sessions` 等本地目录、列出项目文件树与 Git Diff，彻底避开 `wsl.exe` 非登录 shell 缺 `PATH`、跨 `\\wsl.localhost` 文件 I/O 卡顿以及孤儿进程难以清理的问题。
-   - **会话保活**：关闭 Win11 桌面窗口不会中断 WSL 中正在运行的 Agent 任务，重新打开窗口即可接回实时事件流。
-   - Win11 壳与 WSL Daemon 同为 Go 编写，可共用一套协议结构体定义，分别编译为轻量化单文件二进制。
-2. **Win11 侧：MyGo 轻桌面壳**
-   - 启动时先探测 `http://127.0.0.1:<port>/health`；
-   - 若 Daemon 未运行，则静默执行一次 `wsl.exe -d <distro> -- ...` 将 WSL 内的 Daemon 拉起至后台；
-   - 随后 WebView2 直接加载界面并连接 `ws://127.0.0.1:<port>`。
-   - 仅在涉及 Windows 文件拖拽或路径打开时，按需处理 `\\wsl.localhost\<distro>\...` 与 Linux 路径 `/...` 的映射。
+- **定位**：运行在 **Windows 11** 桌面的极简、轻量 Coding Agent 工作台，支持无缝连接 **Windows 宿主机** 与 **WSL（Linux）** 中本机安装的命令行 Coding Agent（首发接入 `pi`，架构按多 Provider 抽象）。
+- **命名**：产品名、窗口标题、安装包与安装路径统一小写 **`pier`**（如 `pier.exe`、`pier-setup-<ver>.exe`、`%LOCALAPPDATA%\Programs\pier`）。
+- **克制原则**：拒绝 Electron，保持安装包与常驻内存极致轻量；界面采用仿 Antigravity 的极简浅灰底壳 + 内嵌圆角主卡片 + 无系统边框一体化自绘标题栏，不堆砌低频功能。
 
 ---
 
-## 3. 多 Agent 抽象与首发 Provider（Pi）对接规范
+## 2. 技术栈与运行架构
 
-服务端应将「通用会话/消息/工具调用/交互询问事件流」与「具体 Provider 适配器」解耦，首发先实现 `pi` Provider。
-
-### 3.1 Pi 进程与启动约定
-
-- **进程模型**：1 个活跃会话对应 1 个独立的 `pi` 常驻子进程，互不干扰（天然支持多仓库/多 Tab 并行）。
-- **启动命令**：
-  ```bash
-  pi --mode rpc [--model <model>] [--thinking <level>] [--session <jsonl文件路径>] [--no-session]
-  ```
-- 恢复历史会话时，将对应 `.jsonl` 文件路径传给 `--session` 即可续聊。
-
-### 3.2 底层 JSONL RPC 通信与避坑清单
-
-- **严格 LF 分帧**：`stdin` 写入 `JSON.stringify(cmd) + "\n"`（严禁 `\r\n`）；`stdout` 严格按 `\n` 切分 JSONL，限制单行最大字节数防止 OOM，并预留对大帧分片（如 `rpc_chunk`）的兼容意识。
-- **请求/响应配对**：发送控制命令时附带递增 `id`（如 `req_1`），收到 `{ type: "response", id, success, data, error }` 时匹配回调；其余帧作为事件广播。
-- **超时分级**：
-  - 短平快控制命令（`get_state`、`get_available_models`、`set_model`、`set_thinking_level`、`get_commands`、`get_session_stats` 等）：设置常规超时（如 30s–60s）。
-  - 长耗时命令（`prompt`、`compact`）：**必须设为无超时**（`prompt` 在扩展 preflight 等待用户输入或自动压缩时可能长时间挂起，`compact` 需等大模型完成）。
-- **`prompt` 排队避坑**：发送 `prompt` 命令时默认附带 `streamingBehavior: "followUp"`。Pi 可能因扩展消息或后台任务抢先进入 busy 状态但尚未发出 `agent_start`，裸发 `prompt` 会报错，带 `followUp` 可在忙时自动排队、空闲时自动忽略。
-- **停止与进程树清理**：`abort` / `clear_queue` 设置较短超时（如 5s），超时未响应则升级为强杀整棵进程组/进程树（`SIGKILL`），防止卡死的 bash/工具子进程成为孤儿。
-- **图片附件兜底**：发送图片前检查当前模型的 `input` 能力是否包含 `"image"`；不支持时将图片落盘为临时文件，以 `[Image available at: <path>]` 形式拼入文本提示。
-
-### 3.3 核心事件与 Extension 交互 UI
-
-- **流式事件映射**：
-  - 回合与消息：`agent_start`、`turn_start`、`message_start`、`message_update`（含 `text_delta`、`thinking_delta`、`toolcall_delta`）、`message_end`、`agent_end`、`agent_settled`。
-  - 工具执行：`tool_execution_start`、`tool_execution_update`（流式输出）、`tool_execution_end`。
-  - 系统状态：`compaction_start` / `compaction_end`、`auto_retry_start` / `auto_retry_end`、`thinking_level_changed`。
-- **支持扩展交互弹窗（`extension_ui_request`）**：
-  - 当 Pi 扩展调用 `ctx.ui.select / confirm / input / editor / notify` 时，会推送 `{ type: "extension_ui_request", id, method, ... }`。
-  - `notify` 渲染为通知条；`select / confirm / input / editor` 渲染为前端交互卡片/弹窗，用户操作后往 `stdin` 回写：
-    ```json
-    { "type": "extension_ui_response", "id": "<request_id>", "value": "..." }
-    ```
-    （`confirm` 回 `confirmed: true/false`，取消回 `cancelled: true`）。
-
-### 3.4 历史会话扫描与回放（直接读盘）
-
-- **不通过批量启动 `pi` 进程获取历史列表**，直接扫描磁盘上的会话目录（默认 `~/.pi/agent/sessions`，同时尊重 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR` 及 `settings.json` 中的 `sessionDir`）：
-  - **列表页加速**：按文件 `mtime` 倒序，只读取每个 `.jsonl` 文件的**头部 64KB**（解析首行 session header 的 `id`/`cwd`、首条 user 消息）与**尾部 256KB**（获取最新标题 `session_info`、模型、最后一条消息与最后活跃时间）。
-  - **完整历史回放**：从 `get_state` 获取 `sessionFile` 路径直接读盘，根据条目的 `id` / `parentId` 树结构回溯出当前活跃分支（`activeBranch`），以保留 compaction 之前的完整上下文历史。
-
-### 3.5 进阶能力预留（按需演进，不放入 MVP）
-
-- 若后续需要原生 RPC 未直接暴露的能力（如 `/tree` 对话树回退/分叉、追加 System Prompt），可参考 Paseo 的做法：启动 `pi` 时通过 `--extension` 临时注入极简桥接脚本，在内部调用 `ctx.navigateTree()` / `before_agent_start`，并借道 `ctx.ui.notify` 带特定前缀标记将结构化 JSON 结果回传给宿主进程。
+- **后端 / 桌面壳**：Go `1.27.5`（纯 Go `CGO_ENABLED=0`）+ `egoist/mygo`（复用 Win11 系统 Edge WebView2，无边框 `TitleBarHidden` + `HideWindowButtons` + `BindWindowControls()`）。
+- **前端**：React 19 + Vite 6 + TypeScript + Tailwind CSS + Zustand；内置浅色 / 暗色 / 跟随系统三态主题。
+- **一体化单应用架构**：
+  - `pier.exe` 内部集成 `internal/hub`（同时管理本机环境与自动发现的 WSL 发行版），并内嵌 gzip 压缩的 Linux `pierd.gz`。
+  - 访问 WSL 环境或粘贴 `\\wsl.localhost\<distro>\...` 路径时，`WSLBackend` 自动校验 `buildHash`、静默部署/升级并拉起 WSL 侧常驻 `pierd`，通过本地 `127.0.0.1` HTTP + WebSocket 桥接；关闭 Win11 窗口不会中断 WSL 中正在运行的 Agent 任务。
+  - 前端静态产物由 `internal/server` 通过 `//go:embed all:webdist` 内嵌（URL 路径统一使用 `path.Clean`，禁止 `filepath.Clean` 以防 Windows 反斜杠破坏 `embed.FS`）。
 
 ---
 
-## 4. MVP 功能范围规划
+## 3. 常用开发与构建命令
 
-第一版聚焦日常高频开发体验，保持克制：
+在 WSL 环境下执行（`Makefile` 已内置 Linux `PATH`）：
 
-1. **工作区与历史会话列表**：选择 WSL 项目目录，快速浏览/恢复历史会话，支持多 Tab 并行会话。
-2. **流式对话视图**：流式 Markdown 渲染、Thinking 思考过程折叠块、Tool Call（`read`/`edit` Diff/`bash` 实时输出）折叠卡片。
-3. **高频控制条**：中断（`abort`）、运行中插话（`steer`）、切换模型、切换思考等级、手动压缩（`compact`）、上下文用量显示。
-4. **扩展交互支持**：统一承接 `extension_ui_request` 的确认/选择/输入弹窗与通知。
-5. **输入体验**：多行输入、粘贴图片、工作区文件 `@` 引用补全、斜杠命令（`get_commands`）触发。
+- `make dev`：启动本地热更新开发模式（`pierd :19520 --dev-proxy` + Vite `:5173`，修改 `tailwind.config.js` 后需重启）。
+- `make test`：运行 `go test -race ./...`、`CGO_ENABLED=0 go test ./...`、前端 `tsc --noEmit` 与 Vitest。
+- `make build`：构建前端 -> Linux `bin/pierd` -> 压缩嵌入 `cmd/pier-desktop/embed/pierd.gz` -> Windows `bin/pier.exe` -> NSIS 安装包 `bin/pier-setup-0.2.0.exe`。
+- `make clean`：清理 `bin/` 与临时 `pierd.gz`。
 
 ---
 
-## 5. 参考项目（Paseo）
+## 4. 工程红线与避坑清单
 
-本机已克隆成熟项目 **`/home/github/paseo`**，在设计协议适配、异常处理与工程细节时**可直接查阅参考**：
+### 4.1 前端解耦与桌面桥接
+- 业务组件只依赖 `web/src/transport/types.ts` 定义的 `AgentTransport` 接口，不直接耦合桌面私有 IPC。
+- 窗口控制通过 `web/src/lib/windowBridge.ts` 薄封装 `window.mygo?.window`，浏览器开发模式下自动隐藏原生窗口按钮；MyGo 侧必须配置 `PageOptions.TrustedOrigins` 放行本地服务源。
 
-| 参考主题 | Paseo 对应路径 |
-| --- | --- |
-| Pi RPC 全部命令与事件类型定义 | `/home/github/paseo/packages/server/src/server/agent/providers/pi/rpc-types.ts` |
-| Pi 启动参数与会话接口抽象 | `/home/github/paseo/packages/server/src/server/agent/providers/pi/runtime.ts` |
-| Pi CLI Runtime（`followUp`、统计兜底等） | `/home/github/paseo/packages/server/src/server/agent/providers/pi/cli-runtime.ts` |
-| 底层 JSONL 进程管理、超时分级与树级强杀 | `/home/github/paseo/packages/server/src/server/agent/providers/jsonl-rpc-process.ts` |
-| JSONL 帧解码器（防 OOM 上限与分片重组） | `/home/github/paseo/packages/server/src/server/agent/providers/jsonl-frame-decoder.ts` |
-| Pi 事件流映射、`extension_ui_request` 与临时扩展注入 | `/home/github/paseo/packages/server/src/server/agent/providers/pi/agent.ts` |
-| 磁盘扫描历史会话列表（头 64KB + 尾 256KB 优化） | `/home/github/paseo/packages/server/src/server/agent/providers/pi/session-descriptor.ts` |
-| 磁盘回放 `.jsonl` 树结构活跃分支还原 | `/home/github/paseo/packages/server/src/server/agent/providers/pi/transcript.ts` |
-| C/S 连接模式与文档参考 | `/home/github/paseo/public-docs/connectivity.zh-CN.md` |
+### 4.2 Pi Provider（`pi --mode rpc`）与会话生命周期
+- **严格 LF 分帧与防 OOM**：写入 `stdin` 仅追加 `\n`（禁止 `\r\n`）；读取 `stdout` 按 `\n` 切分，单行上限 `16MB`，兼容 `rpc_chunk` 分片重组（上限 `64MB`）。
+- **超时分级**：控制命令（`get_state`、`get_available_models`、`set_model`、`set_thinking_level`、`get_commands`、`get_session_stats`、`steer`）`30s`；长耗时命令（`prompt`、`compact`）**无超时**；停止命令（`abort`、`clear_queue`）`5s` 超时后升级为进程组/进程树强杀（`SIGKILL`）。
+- **`prompt` 排队与图片兜底**：默认附带 `streamingBehavior: "followUp"`；模型 `input` 不含 `"image"` 时将图片落盘临时目录并以 `[Image available at: <path>]` 拼入文本。
+- **扩展交互白名单**：仅 `confirm / select / input / editor` 进入 `pendingExtensionUI` 交互卡片（`notify` 转 Toast，其他 fire-and-forget 方法不得阻塞空闲回收）。
+- **历史读盘、秒开与分页**：
+  - 列表扫描直接读盘（头 64KB / 按需扩读 1MB + 尾 256KB），绝不批量拉起 `pi`。
+  - 打开已有 `.jsonl` 时通过 `provider.TranscriptReader` 直接读盘返回最近一页消息 + 全量轮次索引 `turns`，后台异步启动 `pi` 并在就绪后推送 `state_changed`；并发命令通过 `readyCh` 无缝等待就绪。
+  - 向上滚动按轮次/工具边界分页拉取，WS 订阅携带 `skipSnapshot` + `knownTotalMessages` 避免重复传输且重连不丢已加载历史页。
+- **WSL 后台拉起**：通过 `bash -s`（stdin 传脚本）+ `setsid` 启动 `pierd`，清理旧进程须精确锚定 `^[^ ]*pierd` 并排除 `$$/$PPID`，避免误杀拉起壳自身。
 
-> **借鉴原则**：只吸收 Paseo 经过实战打磨的协议处理、稳定性细节与避坑经验，**不照搬**其庞大的多端同步、移动端中继、复杂插件体系与重型权限抽象，始终保持 Pier 的轻盈与简洁。
+### 4.3 协议参考
+- 本机 `/home/github/paseo` 保留为 Pi RPC / 磁盘回放细节的只读参考（只借鉴稳定性细节，不引入重型中继或插件体系）。
