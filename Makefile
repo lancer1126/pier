@@ -4,8 +4,9 @@ export PATH := /root/.local/bin:/root/.nvm/versions/node/v22.23.5/bin:/usr/local
 BIN_DIR := bin
 EMBED_DIR := cmd/pier-desktop/embed
 LDFLAGS := -s -w
+VERSION := 0.2.0
 
-.PHONY: all web daemon embed-daemon desktop build install-daemon test clean
+.PHONY: all web daemon embed-daemon desktop installer build install-daemon test clean
 
 all: build
 
@@ -26,7 +27,11 @@ desktop: embed-daemon
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$(LDFLAGS) -H=windowsgui" -o $(BIN_DIR)/pier.exe ./cmd/pier-desktop
 	@ls -lh $(BIN_DIR)/pier.exe
 
-build: web desktop
+installer: desktop
+	makensis -DAPP_VERSION=$(VERSION) packaging/windows/pier.nsi
+	@ls -lh $(BIN_DIR)/Pier-Setup-$(VERSION).exe
+
+build: web installer
 
 install-daemon: web daemon
 	install -Dm755 $(BIN_DIR)/pierd $(HOME)/.local/bin/pierd
