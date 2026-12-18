@@ -29,7 +29,7 @@ desktop: embed-daemon
 
 installer: desktop
 	makensis -DAPP_VERSION=$(VERSION) packaging/windows/pier.nsi
-	@ls -lh $(BIN_DIR)/Pier-Setup-$(VERSION).exe
+	@ls -lh $(BIN_DIR)/pier-setup-$(VERSION).exe
 
 build: web installer
 

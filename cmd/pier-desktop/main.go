@@ -43,7 +43,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Pier · 栈桥",
+			Title:     "pier",
 			Width:     1280,
 			Height:    840,
 			MinWidth:  800,

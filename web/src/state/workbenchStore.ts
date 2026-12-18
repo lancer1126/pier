@@ -196,7 +196,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         const bootstrap = await transport.getBootstrap();
         set({ bootstrap });
       } catch (err) {
-        addToast("error", errorMessage(err, "无法连接 Pier Daemon"));
+        addToast("error", errorMessage(err, "无法连接 pier Daemon"));
       }
 
       const historyPromise = get().refreshHistory();

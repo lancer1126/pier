@@ -24,7 +24,7 @@ function EmptyState() {
         <Waypoints className="h-6 w-6" />
       </div>
       <h1 className="mt-4 text-lg font-semibold tracking-tight text-ink">
-        Pier · 栈桥
+        pier · 栈桥
       </h1>
       <p className="mt-1.5 max-w-sm text-xs leading-6 text-muted">
         极简 Coding Agent 工作台。选择一个 WSL 工作区新建会话，或从左侧历史会话继续。

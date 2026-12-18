@@ -125,7 +125,7 @@ export function Sidebar() {
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className="text-[15px] font-semibold tracking-tight">
-              Pier
+              pier
             </span>
             <span className="text-[10px] text-faint">栈桥</span>
           </div>

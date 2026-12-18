@@ -1,4 +1,4 @@
-; NSIS Modern User Interface 2 installer script for Pier (栈桥)
+; NSIS Modern User Interface 2 installer script for pier
 ; Build from repository root:
 ;   makensis packaging/windows/pier.nsi
 
@@ -8,17 +8,17 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define APP_NAME "Pier"
-!define APP_DISPLAY_NAME "Pier (栈桥)"
+!define APP_NAME "pier"
+!define APP_DISPLAY_NAME "pier"
 !ifndef APP_VERSION
   !define APP_VERSION "0.2.0"
 !endif
-!define APP_PUBLISHER "Pier"
+!define APP_PUBLISHER "pier"
 !define APP_EXE "pier.exe"
 !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
 Name "${APP_DISPLAY_NAME} ${APP_VERSION}"
-OutFile "..\..\bin\Pier-Setup-${APP_VERSION}.exe"
+OutFile "..\..\bin\pier-setup-${APP_VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${UNINSTALL_REG_KEY}" "InstallLocation"
 RequestExecutionLevel user
@@ -49,7 +49,7 @@ ShowUnInstDetails show
 
 ; ---------------- Installer Sections ----------------
 
-Section "Pier 主程序 (必需)" SecCore
+Section "pier 主程序 (必需)" SecCore
   SectionIn RO
 
   ; Best-effort close running pier.exe so overwrite succeeds cleanly
@@ -89,8 +89,8 @@ Section "创建桌面快捷方式" SecDesktop
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "安装 Pier (栈桥) 桌面工作台主程序（内置 Windows 与 WSL 双运行环境支持）及开始菜单快捷方式。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "在 Windows 桌面创建 Pier 快捷方式。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "安装 pier 桌面工作台主程序（内置 Windows 与 WSL 双运行环境支持）及开始菜单快捷方式。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "在 Windows 桌面创建 pier 快捷方式。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---------------- Uninstaller Section ----------------

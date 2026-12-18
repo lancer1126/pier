@@ -1,11 +1,11 @@
-; Inno Setup script for Pier (栈桥) Windows 11 single-app installer
+; Inno Setup script for pier Windows 11 single-app installer
 ; Usage (on Windows with Inno Setup 6 installed):
 ;   iscc packaging\windows\pier.iss
 
-#define MyAppName "Pier"
-#define MyAppDisplayName "Pier (栈桥)"
+#define MyAppName "pier"
+#define MyAppDisplayName "pier"
 #define MyAppVersion "0.2.0"
-#define MyAppPublisher "Pier"
+#define MyAppPublisher "pier"
 #define MyAppExeName "pier.exe"
 
 [Setup]
@@ -18,7 +18,7 @@ DefaultGroupName={#MyAppDisplayName}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\..\bin
-OutputBaseFilename=Pier-Setup-{#MyAppVersion}
+OutputBaseFilename=pier-setup-{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
