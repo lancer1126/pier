@@ -1,0 +1,34 @@
+SHELL := /bin/bash
+export PATH := /root/.local/bin:/root/.nvm/versions/node/v22.23.5/bin:/usr/local/go/bin:$(PATH)
+
+BIN_DIR := bin
+LDFLAGS := -s -w
+
+.PHONY: all web daemon desktop build install-daemon test clean
+
+all: build
+
+web:
+	cd web && pnpm build
+
+daemon:
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/pierd ./cmd/pierd
+
+desktop:
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$(LDFLAGS) -H=windowsgui" -o $(BIN_DIR)/pier.exe ./cmd/pier-desktop
+
+build: web daemon desktop
+
+install-daemon: web daemon
+	install -Dm755 $(BIN_DIR)/pierd $(HOME)/.local/bin/pierd
+	@echo "Installed pierd to $(HOME)/.local/bin/pierd"
+
+test:
+	go test -race ./...
+	CGO_ENABLED=0 go test ./...
+	@if [ -d web/node_modules ]; then cd web && pnpm exec tsc --noEmit && pnpm test -- --run; fi
+
+clean:
+	rm -rf $(BIN_DIR)
