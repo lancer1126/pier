@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { useWorkbenchStore } from "../state/workbenchStore";
 import { buildThreadView } from "../state/streamState";
+import { groupThreadForRender } from "../state/renderItems";
+import { ExecutionTrace } from "./ExecutionTrace";
 import { MessageView } from "./MessageView";
-import { ToolCard } from "./ToolCard";
 
 const TOP_LOAD_THRESHOLD_PX = 140;
 
@@ -41,6 +42,16 @@ export function ChatView({ sessionId }: { sessionId: string }) {
   const thread = useMemo(
     () => (view ? buildThreadView(view) : { messages: [], orphanTools: [] }),
     [view],
+  );
+
+  const renderBlocks = useMemo(
+    () =>
+      groupThreadForRender(
+        thread.messages,
+        thread.orphanTools,
+        !!view?.state?.isStreaming,
+      ),
+    [thread.messages, thread.orphanTools, view?.state?.isStreaming],
   );
 
   // Full turn index from backend (covers both unloaded earlier turns and loaded turns).
@@ -306,25 +317,38 @@ export function ChatView({ sessionId }: { sessionId: string }) {
             </div>
           ) : null}
 
-          <div className="space-y-6">
-            {thread.messages.map((item) => (
-              <MessageView
-                key={item.key}
-                item={item}
-                turnIndex={turnIndexByMessageIndex.get(item.messageIndex)}
-              />
-            ))}
+          <div>
+            {renderBlocks.map((block, index) => {
+              const prev = index > 0 ? renderBlocks[index - 1] : null;
+              const tightFollowUp =
+                prev?.kind === "execution" &&
+                block.kind === "message" &&
+                block.item.message.role === "assistant";
+              const spacing =
+                index === 0 ? "" : tightFollowUp ? "mt-2.5" : "mt-6";
 
-            {thread.orphanTools.length > 0 ? (
-              <div className="space-y-1">
-                {thread.orphanTools.map((tool) => (
-                  <ToolCard key={tool.toolCallId} tool={tool} />
-                ))}
-              </div>
-            ) : null}
+              if (block.kind === "execution") {
+                return (
+                  <div key={block.trace.key} className={spacing}>
+                    <ExecutionTrace trace={block.trace} />
+                  </div>
+                );
+              }
+
+              return (
+                <div key={block.item.key} className={spacing}>
+                  <MessageView
+                    item={block.item}
+                    turnIndex={turnIndexByMessageIndex.get(
+                      block.item.messageIndex,
+                    )}
+                  />
+                </div>
+              );
+            })}
 
             {view.retry ? (
-              <div className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
+              <div className="mt-6 flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
                 <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" />
                 <div className="min-w-0">
                   <div className="font-medium">
@@ -348,7 +372,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
 
             {isCompacting || compactionError ? (
               <div
-                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                className={`mt-6 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                   compactionError
                     ? "border-danger/40 bg-danger/10 text-danger"
                     : "border-accent/35 bg-accent-soft/60 text-accent"
@@ -381,7 +405,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
             ) : null}
 
             {view.processExit ? (
-              <div className="flex items-start justify-between gap-3 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
+              <div className="mt-6 flex items-start justify-between gap-3 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
                 <div className="min-w-0">
                   <div className="font-medium">Agent 进程异常退出</div>
                   <div className="mt-0.5 break-words opacity-90">

@@ -100,6 +100,21 @@ export function formatMessageTime(
     : `${d.getFullYear()}年${date} ${hh}:${mm}`;
 }
 
+/** Human-readable Chinese duration for execution trace, e.g. "9秒", "2分11秒". */
+export function formatDurationZh(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}秒`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min < 60) {
+    return sec > 0 ? `${min}分${sec}秒` : `${min}分`;
+  }
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin > 0 ? `${hr}小时${remMin}分` : `${hr}小时`;
+}
+
 export function formatTokens(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   if (value < 1000) return String(Math.round(value));

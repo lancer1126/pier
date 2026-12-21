@@ -130,6 +130,126 @@ export function summarizeToolArgs(toolName: string, args: unknown): string {
   return truncate(JSON.stringify(obj), 120);
 }
 
+export type BashCommandCategory =
+  | "read"
+  | "edit"
+  | "search"
+  | "find"
+  | "test"
+  | "build"
+  | "git"
+  | "exec";
+
+function stripShellPrefixes(segment: string): string {
+  let s = segment.trim();
+  // Strip leading VAR=VALUE assignments and sudo/env/nohup wrappers.
+  while (s) {
+    const envMatch = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+/.exec(
+      s,
+    );
+    if (envMatch) {
+      s = s.slice(envMatch[0].length).trimStart();
+      continue;
+    }
+    const wrapMatch = /^(?:sudo|env|command|time|nice|nohup)\s+/.exec(s);
+    if (wrapMatch) {
+      s = s.slice(wrapMatch[0].length).trimStart();
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
+function classifySingleSegment(rawSegment: string): BashCommandCategory | null {
+  const seg = stripShellPrefixes(rawSegment);
+  if (!seg) return null;
+
+  // Ignore pure shell setup statements when chained with real commands.
+  if (/^(?:export|cd|set|unset|ulimit|umask|pushd|popd|source|\.)\b/.test(seg)) {
+    return null;
+  }
+
+  // Test commands (check before generic runners like go/npm/make/npx).
+  if (
+    /^(?:go\s+test|pytest|vitest|jest|mocha|cargo\s+test|make\s+test|(?:npm|pnpm|yarn)\s+(?:run\s+)?test|npx\s+(?:vitest|jest|playwright)|(?:python3?|uv\s+run)\s+(?:-m\s+)?pytest)\b/.test(
+      seg,
+    )
+  ) {
+    return "test";
+  }
+
+  // Build / lint / typecheck commands.
+  if (
+    /^(?:go\s+(?:build|vet|generate)|tsc|npx\s+tsc|eslint|npx\s+eslint|ruff|mypy|flake8|cargo\s+(?:build|check|clippy)|vite\s+build|(?:npm|pnpm|yarn)\s+run\s+(?:build|lint|typecheck|check)|make(?:\s+(?:build|check|lint))?)\b/.test(
+      seg,
+    )
+  ) {
+    return "build";
+  }
+
+  // Git commands (git grep counts as search).
+  if (/^git\s+grep\b/.test(seg)) return "search";
+  if (/^git\b/.test(seg)) return "git";
+
+  // Search content.
+  if (/^(?:grep|egrep|fgrep|rg|ag|ack)\b/.test(seg)) {
+    return "search";
+  }
+
+  // Edit / write / file mutations.
+  if (
+    /^(?:sed\s+[^\n]*-i|tee|mkdir|touch|cp|mv|rm|rmdir|chmod|chown|ln|patch|apply_patch)\b/.test(
+      seg,
+    )
+  ) {
+    return "edit";
+  }
+  // Shell output redirection to a real file (excluding 2>&1 and /dev/null).
+  if (/(?:^|[^0-9&])>>?\s*(?!&|\/dev\/null\b)\S+/.test(seg)) {
+    return "edit";
+  }
+
+  // Read file contents.
+  if (/^(?:cat|head|tail|less|more|nl|bat|sed\s+-n|awk)\b/.test(seg)) {
+    return "read";
+  }
+
+  // Find / list / inspect files.
+  if (/^(?:find|fd|ls|ll|la|tree|locate|which|whereis|stat|file|wc|du)\b/.test(seg)) {
+    return "find";
+  }
+
+  return "exec";
+}
+
+/**
+ * Classifies a bash command string into a fine-grained action category
+ * (read / edit / search / find / test / build / git), falling back to "exec".
+ */
+export function classifyBashCommand(command: string | undefined): BashCommandCategory {
+  if (!command || !command.trim()) return "exec";
+
+  // Split chained commands on &&, ||, ;, or newline while keeping pipes together.
+  const segments = command
+    .split(/\s*(?:&&|\|\||;|\n)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const categories: BashCommandCategory[] = [];
+  for (const seg of segments) {
+    // Only inspect the first command in a pipeline (e.g. `cat foo | head -50` -> read).
+    const headOfPipe = seg.split(/\s*\|\s*/)[0] ?? seg;
+    const cat = classifySingleSegment(headOfPipe);
+    if (cat) categories.push(cat);
+  }
+
+  if (categories.length === 0) return "exec";
+  // If a chain includes running tests (e.g. `tsc --noEmit && vitest --run`), surface "test".
+  if (categories.includes("test")) return "test";
+  return categories[0];
+}
+
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1)}…`;
