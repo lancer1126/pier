@@ -103,16 +103,205 @@ func (m *Manager) getProvider(name string) (provider.Provider, error) {
 
 // ListHistory scans disk history from all registered providers and overlays live active/running flags.
 func (m *Manager) ListHistory(ctx context.Context, cwd string, limit int) ([]protocol.HistorySessionSummary, error) {
+	page, err := m.ListHistoryPage(ctx, cwd, 0, limit)
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+// ListHistoryPage scans disk history with offset/limit pagination and total count.
+func (m *Manager) ListHistoryPage(ctx context.Context, cwd string, offset, limit int) (protocol.HistoryListResponse, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	activeByFile := m.activeSessionsByFile()
+
+	// Fast path: single provider implementing GroupedHistoryProvider.
+	if len(m.providers) == 1 {
+		for _, p := range m.providers {
+			if gp, ok := p.(provider.GroupedHistoryProvider); ok {
+				page, err := gp.ListHistoryPage(ctx, provider.ListHistoryOptions{
+					Cwd:    cwd,
+					Offset: offset,
+					Limit:  limit,
+				})
+				if err != nil {
+					return protocol.HistoryListResponse{Sessions: []protocol.HistorySessionSummary{}}, nil
+				}
+				overlayActiveStatus(page.Sessions, activeByFile)
+				if page.Sessions == nil {
+					page.Sessions = []protocol.HistorySessionSummary{}
+				}
+				return page, nil
+			}
+		}
+	}
+
 	var all []protocol.HistorySessionSummary
+	fetchLimit := limit
+	if fetchLimit > 0 && offset > 0 {
+		fetchLimit = offset + limit
+	}
 	for _, p := range m.providers {
-		items, err := p.ListHistory(ctx, provider.ListHistoryOptions{Cwd: cwd, Limit: limit})
+		items, err := p.ListHistory(ctx, provider.ListHistoryOptions{Cwd: cwd, Limit: fetchLimit})
 		if err != nil {
 			continue
 		}
 		all = append(all, items...)
 	}
 
-	// Overlay active / running status from in-memory session pool.
+	overlayActiveStatus(all, activeByFile)
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].LastActivityAt > all[j].LastActivityAt
+	})
+
+	total := len(all)
+	if offset >= len(all) {
+		return protocol.HistoryListResponse{
+			Sessions: []protocol.HistorySessionSummary{},
+			Total:    total,
+			HasMore:  false,
+		}, nil
+	}
+	all = all[offset:]
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	return protocol.HistoryListResponse{
+		Sessions: all,
+		Total:    total,
+		HasMore:  offset+len(all) < total,
+	}, nil
+}
+
+// ListHistoryGroups scans disk history grouped by workspace directory with per-project limits.
+func (m *Manager) ListHistoryGroups(ctx context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error) {
+	if perProjectLimit <= 0 {
+		perProjectLimit = 5
+	}
+	activeByFile := m.activeSessionsByFile()
+
+	byCwd := make(map[string]*protocol.HistoryProjectGroup)
+	for _, p := range m.providers {
+		var groups []protocol.HistoryProjectGroup
+		if gp, ok := p.(provider.GroupedHistoryProvider); ok {
+			var err error
+			groups, err = gp.ListHistoryGroups(ctx, perProjectLimit)
+			if err != nil {
+				continue
+			}
+		} else {
+			items, err := p.ListHistory(ctx, provider.ListHistoryOptions{Limit: 100})
+			if err != nil {
+				continue
+			}
+			groups = groupSessionsByCwd(items, perProjectLimit)
+		}
+
+		for _, g := range groups {
+			overlayActiveStatus(g.Sessions, activeByFile)
+			existing, ok := byCwd[g.Cwd]
+			if !ok {
+				cp := g
+				cp.Sessions = append([]protocol.HistorySessionSummary(nil), g.Sessions...)
+				byCwd[g.Cwd] = &cp
+				continue
+			}
+			existing.Sessions = append(existing.Sessions, g.Sessions...)
+			existing.TotalCount += g.TotalCount
+		}
+	}
+
+	out := make([]protocol.HistoryProjectGroup, 0, len(byCwd))
+	for _, g := range byCwd {
+		if len(g.Sessions) == 0 {
+			continue
+		}
+		sort.Slice(g.Sessions, func(i, j int) bool {
+			return g.Sessions[i].LastActivityAt > g.Sessions[j].LastActivityAt
+		})
+		if len(g.Sessions) > perProjectLimit {
+			g.Sessions = g.Sessions[:perProjectLimit]
+		}
+		g.HasMore = g.TotalCount > len(g.Sessions)
+		g.LastActivityAt = g.Sessions[0].LastActivityAt
+		out = append(out, *g)
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].LastActivityAt > out[j].LastActivityAt
+	})
+	return out, nil
+}
+
+// SearchHistory searches persisted sessions across all registered providers matching query tokens.
+func (m *Manager) SearchHistory(ctx context.Context, cwd, query string, limit int) ([]protocol.HistorySessionSummary, error) {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return []protocol.HistorySessionSummary{}, nil
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	activeByFile := m.activeSessionsByFile()
+
+	var all []protocol.HistorySessionSummary
+	for _, p := range m.providers {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if hs, ok := p.(provider.HistorySearcher); ok {
+			items, err := hs.SearchHistory(ctx, provider.SearchHistoryOptions{
+				Cwd:   cwd,
+				Query: query,
+				Limit: limit,
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				continue
+			}
+			all = append(all, items...)
+			continue
+		}
+		// Fallback for providers without dedicated disk search.
+		items, err := p.ListHistory(ctx, provider.ListHistoryOptions{Cwd: cwd, Limit: 200})
+		if err != nil {
+			continue
+		}
+		for _, item := range items {
+			haystack := strings.ToLower(strings.Join([]string{
+				item.Title, item.Cwd, item.FirstPromptPreview, item.LastPromptPreview, item.Model,
+			}, " "))
+			matched := true
+			for _, tok := range tokens {
+				if !strings.Contains(haystack, tok) {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				all = append(all, item)
+			}
+		}
+	}
+
+	overlayActiveStatus(all, activeByFile)
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].LastActivityAt > all[j].LastActivityAt
+	})
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	if all == nil {
+		all = []protocol.HistorySessionSummary{}
+	}
+	return all, nil
+}
+
+func (m *Manager) activeSessionsByFile() map[string]protocol.ActiveSessionState {
 	m.mu.RLock()
 	live := make([]*managedSession, 0, len(m.sessions))
 	for _, ms := range m.sessions {
@@ -127,21 +316,42 @@ func (m *Manager) ListHistory(ctx context.Context, cwd string, limit int) ([]pro
 			activeByFile[st.SessionFile] = st
 		}
 	}
+	return activeByFile
+}
 
-	for i := range all {
-		if st, ok := activeByFile[all[i].SessionFile]; ok {
-			all[i].IsActive = true
-			all[i].IsRunning = st.IsStreaming || st.IsCompacting
+func overlayActiveStatus(sessions []protocol.HistorySessionSummary, activeByFile map[string]protocol.ActiveSessionState) {
+	for i := range sessions {
+		if st, ok := activeByFile[sessions[i].SessionFile]; ok {
+			sessions[i].IsActive = true
+			sessions[i].IsRunning = st.IsStreaming || st.IsCompacting
 		}
 	}
+}
 
-	sort.Slice(all, func(i, j int) bool {
-		return all[i].LastActivityAt > all[j].LastActivityAt
-	})
-	if limit > 0 && len(all) > limit {
-		all = all[:limit]
+func groupSessionsByCwd(items []protocol.HistorySessionSummary, perProjectLimit int) []protocol.HistoryProjectGroup {
+	byCwd := make(map[string]*protocol.HistoryProjectGroup)
+	for _, item := range items {
+		g, ok := byCwd[item.Cwd]
+		if !ok {
+			g = &protocol.HistoryProjectGroup{Cwd: item.Cwd}
+			byCwd[item.Cwd] = g
+		}
+		g.Sessions = append(g.Sessions, item)
+		g.TotalCount++
 	}
-	return all, nil
+	out := make([]protocol.HistoryProjectGroup, 0, len(byCwd))
+	for _, g := range byCwd {
+		sort.Slice(g.Sessions, func(i, j int) bool {
+			return g.Sessions[i].LastActivityAt > g.Sessions[j].LastActivityAt
+		})
+		if perProjectLimit > 0 && len(g.Sessions) > perProjectLimit {
+			g.Sessions = g.Sessions[:perProjectLimit]
+		}
+		g.HasMore = g.TotalCount > len(g.Sessions)
+		g.LastActivityAt = g.Sessions[0].LastActivityAt
+		out = append(out, *g)
+	}
+	return out
 }
 
 // ListActive returns all currently live sessions in memory.

@@ -193,4 +193,71 @@ describe("workbenchStore session lifecycle and ack recovery", () => {
     expect(next?.messages.map((m) => m.id)).toEqual(["u-0", "a-0", "u-1", "a-1"]);
     expect(next?.turns).toHaveLength(2);
   });
+
+  it("loads grouped history and lazily paginates remaining sessions per project", async () => {
+    const makeSummary = (id: string, cwd = "/home/projects/hot"): HistorySessionSummary => ({
+      id,
+      provider: "pi",
+      envId: "local",
+      sessionFile: `/sessions/${id}.jsonl`,
+      cwd,
+      title: `Session ${id}`,
+      lastActivityAt: "2026-12-18T10:00:00Z",
+      isActive: false,
+      isRunning: false,
+    });
+
+    const listHistoryGroups = vi.fn(async () => [
+      {
+        envId: "local",
+        cwd: "/home/projects/hot",
+        sessions: [makeSummary("h1"), makeSummary("h2")],
+        totalCount: 4,
+        hasMore: true,
+        lastActivityAt: "2026-12-18T10:00:00Z",
+      },
+      {
+        envId: "local",
+        cwd: "/home/projects/cold",
+        sessions: [makeSummary("c1", "/home/projects/cold")],
+        totalCount: 1,
+        hasMore: false,
+        lastActivityAt: "2026-12-17T10:00:00Z",
+      },
+    ]);
+    const listHistoryPage = vi.fn(async () => ({
+      sessions: [makeSummary("h3"), makeSummary("h4")],
+      total: 4,
+      hasMore: false,
+    }));
+
+    const mockTransport = {
+      listHistoryGroups,
+      listHistoryPage,
+      listHistory: vi.fn(async () => []),
+    } as unknown as AgentTransport;
+
+    useWorkbenchStore.setState({ transport: mockTransport });
+
+    await useWorkbenchStore.getState().refreshHistory();
+    expect(listHistoryGroups).toHaveBeenCalledWith(5);
+    expect(useWorkbenchStore.getState().historyGroups).toHaveLength(2);
+    expect(useWorkbenchStore.getState().history).toHaveLength(3);
+
+    await useWorkbenchStore
+      .getState()
+      .loadMoreProjectHistory("local::/home/projects/hot");
+    expect(listHistoryPage).toHaveBeenCalledWith({
+      envId: "local",
+      cwd: "/home/projects/hot",
+      offset: 2,
+      limit: 50,
+    });
+
+    const hotGroup = useWorkbenchStore.getState().historyGroups[0];
+    expect(hotGroup?.sessions.map((s) => s.id)).toEqual(["h1", "h2", "h3", "h4"]);
+    expect(hotGroup?.hasMore).toBe(false);
+    expect(hotGroup?.totalCount).toBe(4);
+    expect(useWorkbenchStore.getState().history).toHaveLength(5);
+  });
 });

@@ -62,7 +62,23 @@ func (p *Provider) Name() string {
 }
 
 func (p *Provider) ListHistory(_ context.Context, opts provider.ListHistoryOptions) ([]protocol.HistorySessionSummary, error) {
-	return ScanHistorySessions(opts.Cwd, opts.Limit, p.cfg.Scanner)
+	page, err := ScanHistorySessionsPage(opts.Cwd, opts.Offset, opts.Limit, p.cfg.Scanner)
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+func (p *Provider) ListHistoryPage(_ context.Context, opts provider.ListHistoryOptions) (protocol.HistoryListResponse, error) {
+	return ScanHistorySessionsPage(opts.Cwd, opts.Offset, opts.Limit, p.cfg.Scanner)
+}
+
+func (p *Provider) ListHistoryGroups(_ context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error) {
+	return ScanHistoryGroups(perProjectLimit, p.cfg.Scanner)
+}
+
+func (p *Provider) SearchHistory(ctx context.Context, opts provider.SearchHistoryOptions) ([]protocol.HistorySessionSummary, error) {
+	return SearchHistorySessions(ctx, opts.Cwd, opts.Query, opts.Limit, p.cfg.Scanner)
 }
 
 // ReadSessionFile reads persisted active-branch messages directly from disk.

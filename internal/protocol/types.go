@@ -77,6 +77,24 @@ type HistorySessionSummary struct {
 	IsRunning          bool   `json:"isRunning"`
 }
 
+// HistoryProjectGroup groups persisted sessions under a single environment + workspace directory.
+type HistoryProjectGroup struct {
+	EnvID          string                  `json:"envId,omitempty"`
+	EnvLabel       string                  `json:"envLabel,omitempty"`
+	Cwd            string                  `json:"cwd"`
+	Sessions       []HistorySessionSummary `json:"sessions"`
+	TotalCount     int                     `json:"totalCount"`
+	HasMore        bool                    `json:"hasMore"`
+	LastActivityAt string                  `json:"lastActivityAt"`
+}
+
+// HistoryListResponse is returned by GET /api/sessions/history.
+type HistoryListResponse struct {
+	Sessions []HistorySessionSummary `json:"sessions"`
+	Total    int                     `json:"total"`
+	HasMore  bool                    `json:"hasMore"`
+}
+
 // ActiveSessionState represents the live state of a managed session.
 type ActiveSessionState struct {
 	SessionID           string              `json:"sessionId"`

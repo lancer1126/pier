@@ -115,6 +115,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
 	s.mux.HandleFunc("GET /api/environments", s.requireAuth(s.handleListEnvironments))
 	s.mux.HandleFunc("GET /api/sessions/history", s.requireAuth(s.handleListHistory))
+	s.mux.HandleFunc("GET /api/sessions/history/groups", s.requireAuth(s.handleListHistoryGroups))
+	s.mux.HandleFunc("GET /api/sessions/history/search", s.requireAuth(s.handleSearchHistory))
 	s.mux.HandleFunc("GET /api/sessions/active", s.requireAuth(s.handleListActive))
 	s.mux.HandleFunc("POST /api/sessions/open", s.requireAuth(s.handleOpenSession))
 	s.mux.HandleFunc("GET /api/sessions/{id}/messages", s.requireAuth(s.handleGetSessionMessages))
@@ -213,8 +215,61 @@ func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	items, err := s.hub.ListHistory(r.Context(), envID, cwd, limit)
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	page, err := s.hub.ListHistoryPage(r.Context(), envID, cwd, offset, limit)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if page.Sessions == nil {
+		page.Sessions = []protocol.HistorySessionSummary{}
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleListHistoryGroups(w http.ResponseWriter, r *http.Request) {
+	envID := r.URL.Query().Get("envId")
+	perProject := 5
+	if raw := r.URL.Query().Get("perProject"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			perProject = n
+		}
+	}
+	groups, err := s.hub.ListHistoryGroups(r.Context(), envID, perProject)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if groups == nil {
+		groups = []protocol.HistoryProjectGroup{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+}
+
+func (s *Server) handleSearchHistory(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": []protocol.HistorySessionSummary{}})
+		return
+	}
+	envID := r.URL.Query().Get("envId")
+	cwd := r.URL.Query().Get("cwd")
+	limit := 30
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	items, err := s.hub.SearchHistory(r.Context(), envID, cwd, q, limit)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

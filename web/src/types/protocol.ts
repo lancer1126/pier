@@ -65,6 +65,22 @@ export interface HistorySessionSummary {
   isRunning: boolean;
 }
 
+export interface HistoryProjectGroup {
+  envId?: string;
+  envLabel?: string;
+  cwd: string;
+  sessions: HistorySessionSummary[];
+  totalCount: number;
+  hasMore: boolean;
+  lastActivityAt: string;
+}
+
+export interface HistoryListPage {
+  sessions: HistorySessionSummary[];
+  total: number;
+  hasMore: boolean;
+}
+
 export interface ExtensionUIRequest {
   id: string;
   method: "notify" | "confirm" | "select" | "input" | "editor" | string;

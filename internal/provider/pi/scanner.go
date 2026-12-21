@@ -2,6 +2,7 @@ package pi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -20,7 +21,11 @@ const (
 	tailScanBytes        = 256 * 1024
 	fullScanLineLimit    = 2000
 	defaultHistoryLimit  = 100
+	defaultSearchLimit   = 30
+	maxSearchLimit       = 100
+	defaultPerProject    = 5
 	maxCandidateFiles    = 500
+	headerProbeBytes     = 4 * 1024
 )
 
 // ScannerConfig allows overriding environment and paths (primarily for tests).
@@ -126,15 +131,292 @@ func resolveConfigPath(val, baseDir, home string) string {
 
 // ScanHistorySessions lists persisted Pi sessions directly from disk using head+tail windowing.
 func ScanHistorySessions(cwdFilter string, limit int, cfg ScannerConfig) ([]protocol.HistorySessionSummary, error) {
+	page, err := ScanHistorySessionsPage(cwdFilter, 0, limit, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+// ScanHistorySessionsPage lists persisted Pi sessions with offset/limit pagination and total count.
+func ScanHistorySessionsPage(cwdFilter string, offset, limit int, cfg ScannerConfig) (protocol.HistoryListResponse, error) {
+	if offset < 0 {
+		offset = 0
+	}
 	if limit <= 0 {
 		limit = defaultHistoryLimit
 	}
 	root := ResolveSessionsDir(cwdFilter, cfg)
-	files := walkJSONLFiles(root)
+
+	normFilter := ""
+	if strings.TrimSpace(cwdFilter) != "" {
+		normFilter = normalizePath(cwdFilter)
+	}
+
+	var files []string
+	directDirMatch := false
+	if normFilter != "" {
+		if dir := matchEncodedProjectDir(root, cwdFilter); dir != "" {
+			files = walkJSONLFiles(dir)
+			if len(files) > 0 {
+				directDirMatch = true
+			}
+		}
+	}
+	if len(files) == 0 {
+		files = walkJSONLFiles(root)
+	}
+	if len(files) == 0 {
+		return protocol.HistoryListResponse{
+			Sessions: []protocol.HistorySessionSummary{},
+		}, nil
+	}
+
+	ranked := rankFilesByMtime(files)
+	candidates := ranked
+	if normFilter == "" && offset == 0 && len(candidates) > maxCandidateFiles {
+		candidates = candidates[:maxCandidateFiles]
+	}
+
+	out := make([]protocol.HistorySessionSummary, 0, min(limit, len(candidates)))
+	matched := 0
+	for idx, rf := range candidates {
+		if matched < offset {
+			if matchesSessionCwd(rf.path, normFilter) {
+				matched++
+			}
+			continue
+		}
+		if len(out) < limit {
+			summary, ok := scanSingleSession(rf.path, rf.mtime, normFilter)
+			if !ok {
+				continue
+			}
+			out = append(out, summary)
+			matched++
+			if len(out) >= limit && directDirMatch {
+				// Remaining files in this project's dedicated directory belong to the same project.
+				remaining := len(candidates) - idx - 1
+				total := matched + remaining
+				return protocol.HistoryListResponse{
+					Sessions: out,
+					Total:    total,
+					HasMore:  offset+len(out) < total,
+				}, nil
+			}
+			continue
+		}
+		// Already collected `limit` items; count remaining matching entries via lightweight header probe.
+		if matchesSessionCwd(rf.path, normFilter) {
+			matched++
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].LastActivityAt > out[j].LastActivityAt
+	})
+	return protocol.HistoryListResponse{
+		Sessions: out,
+		Total:    matched,
+		HasMore:  offset+len(out) < matched,
+	}, nil
+}
+
+// ScanHistoryGroups lists persisted Pi sessions grouped by workspace directory,
+// scanning at most perProjectLimit sessions per project while counting the true total per project.
+func ScanHistoryGroups(perProjectLimit int, cfg ScannerConfig) ([]protocol.HistoryProjectGroup, error) {
+	if perProjectLimit <= 0 {
+		perProjectLimit = defaultPerProject
+	}
+	root := ResolveSessionsDir("", cfg)
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) == 0 {
+		return []protocol.HistoryProjectGroup{}, nil
+	}
+
+	type groupAccum struct {
+		cwd        string
+		sessions   []protocol.HistorySessionSummary
+		seenFiles  map[string]struct{}
+		totalCount int
+	}
+
+	byNormCwd := make(map[string]*groupAccum)
+	getOrCreate := func(cwd string) *groupAccum {
+		norm := normalizePath(cwd)
+		acc, ok := byNormCwd[norm]
+		if !ok {
+			acc = &groupAccum{
+				cwd:       cwd,
+				seenFiles: make(map[string]struct{}),
+			}
+			byNormCwd[norm] = acc
+		}
+		return acc
+	}
+
+	var looseFiles []string
+	for _, entry := range entries {
+		full := filepath.Join(root, entry.Name())
+		if !entry.IsDir() {
+			if strings.HasSuffix(entry.Name(), ".jsonl") {
+				looseFiles = append(looseFiles, full)
+			}
+			continue
+		}
+
+		dirFiles := walkJSONLFiles(full)
+		if len(dirFiles) == 0 {
+			continue
+		}
+		ranked := rankFilesByMtime(dirFiles)
+
+		var primaryCwd string
+		collected := 0
+		scannedIdx := 0
+		for i, rf := range ranked {
+			scannedIdx = i + 1
+			summary, ok := scanSingleSession(rf.path, rf.mtime, "")
+			if !ok {
+				continue
+			}
+			if primaryCwd == "" {
+				primaryCwd = summary.Cwd
+			}
+			acc := getOrCreate(summary.Cwd)
+			if _, dup := acc.seenFiles[summary.SessionFile]; dup {
+				continue
+			}
+			acc.seenFiles[summary.SessionFile] = struct{}{}
+			acc.sessions = append(acc.sessions, summary)
+			acc.totalCount++
+			collected++
+			if collected >= perProjectLimit {
+				break
+			}
+		}
+		if primaryCwd != "" && scannedIdx < len(ranked) {
+			remaining := len(ranked) - scannedIdx
+			getOrCreate(primaryCwd).totalCount += remaining
+		}
+	}
+
+	if len(looseFiles) > 0 {
+		for _, rf := range rankFilesByMtime(looseFiles) {
+			summary, ok := scanSingleSession(rf.path, rf.mtime, "")
+			if !ok {
+				continue
+			}
+			acc := getOrCreate(summary.Cwd)
+			if _, dup := acc.seenFiles[summary.SessionFile]; dup {
+				continue
+			}
+			acc.seenFiles[summary.SessionFile] = struct{}{}
+			acc.sessions = append(acc.sessions, summary)
+			acc.totalCount++
+		}
+	}
+
+	groups := make([]protocol.HistoryProjectGroup, 0, len(byNormCwd))
+	for _, acc := range byNormCwd {
+		if len(acc.sessions) == 0 {
+			continue
+		}
+		sort.Slice(acc.sessions, func(i, j int) bool {
+			return acc.sessions[i].LastActivityAt > acc.sessions[j].LastActivityAt
+		})
+		if len(acc.sessions) > perProjectLimit {
+			acc.sessions = acc.sessions[:perProjectLimit]
+		}
+		groups = append(groups, protocol.HistoryProjectGroup{
+			Cwd:            acc.cwd,
+			Sessions:       acc.sessions,
+			TotalCount:     acc.totalCount,
+			HasMore:        acc.totalCount > len(acc.sessions),
+			LastActivityAt: acc.sessions[0].LastActivityAt,
+		})
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].LastActivityAt > groups[j].LastActivityAt
+	})
+	return groups, nil
+}
+
+// SearchHistorySessions scans persisted Pi sessions across disk matching all space-separated
+// tokens in query (case-insensitive) against title, cwd, prompt previews, and model.
+func SearchHistorySessions(ctx context.Context, cwdFilter, query string, limit int, cfg ScannerConfig) ([]protocol.HistorySessionSummary, error) {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return []protocol.HistorySessionSummary{}, nil
+	}
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	if limit > maxSearchLimit {
+		limit = maxSearchLimit
+	}
+
+	root := ResolveSessionsDir(cwdFilter, cfg)
+	normFilter := ""
+	if strings.TrimSpace(cwdFilter) != "" {
+		normFilter = normalizePath(cwdFilter)
+	}
+
+	var files []string
+	if normFilter != "" {
+		if dir := matchEncodedProjectDir(root, cwdFilter); dir != "" {
+			files = walkJSONLFiles(dir)
+		}
+	}
+	if len(files) == 0 {
+		files = walkJSONLFiles(root)
+	}
 	if len(files) == 0 {
 		return []protocol.HistorySessionSummary{}, nil
 	}
 
+	ranked := rankFilesByMtime(files)
+	out := make([]protocol.HistorySessionSummary, 0, min(limit, len(ranked)))
+	for _, rf := range ranked {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		summary, ok := scanSingleSession(rf.path, rf.mtime, normFilter)
+		if !ok {
+			continue
+		}
+		if matchesSearchTokens(summary, tokens) {
+			out = append(out, summary)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].LastActivityAt > out[j].LastActivityAt
+	})
+	return out, nil
+}
+
+func matchesSearchTokens(s protocol.HistorySessionSummary, tokens []string) bool {
+	haystack := strings.ToLower(strings.Join([]string{
+		s.Title,
+		s.Cwd,
+		s.FirstPromptPreview,
+		s.LastPromptPreview,
+		s.Model,
+	}, " "))
+	for _, tok := range tokens {
+		if !strings.Contains(haystack, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func rankFilesByMtime(files []string) []rankedFile {
 	ranked := make([]rankedFile, 0, len(files))
 	for _, f := range files {
 		st, err := os.Stat(f)
@@ -146,33 +428,44 @@ func ScanHistorySessions(cwdFilter string, limit int, cfg ScannerConfig) ([]prot
 	sort.Slice(ranked, func(i, j int) bool {
 		return ranked[i].mtime.After(ranked[j].mtime)
 	})
+	return ranked
+}
 
-	normFilter := ""
-	if strings.TrimSpace(cwdFilter) != "" {
-		normFilter = normalizePath(cwdFilter)
+// matchEncodedProjectDir attempts to locate Pi's canonical per-cwd session directory
+// (e.g. "/home/projects/pier" -> "<root>/--home-projects-pier--").
+func matchEncodedProjectDir(root, cwd string) string {
+	trimmed := strings.TrimLeft(strings.TrimSpace(cwd), `/\`)
+	if trimmed == "" {
+		return ""
 	}
-
-	candidates := ranked
-	if normFilter == "" && len(candidates) > maxCandidateFiles {
-		candidates = candidates[:maxCandidateFiles]
+	replacer := strings.NewReplacer("/", "-", "\\", "-", ":", "-")
+	dirName := "--" + replacer.Replace(trimmed) + "--"
+	candidate := filepath.Join(root, dirName)
+	if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+		return candidate
 	}
+	return ""
+}
 
-	out := make([]protocol.HistorySessionSummary, 0, min(limit, len(candidates)))
-	for _, rf := range candidates {
-		summary, ok := scanSingleSession(rf.path, rf.mtime, normFilter)
-		if !ok {
-			continue
-		}
-		out = append(out, summary)
-		if len(out) >= limit {
-			break
-		}
+// matchesSessionCwd reads only the header line to verify whether a JSONL file is a valid
+// session belonging to normFilter (or any valid session when normFilter is empty).
+func matchesSessionCwd(filePath, normFilter string) bool {
+	headBytes, err := readHead(filePath, headerProbeBytes)
+	if err != nil || len(headBytes) == 0 {
+		return false
 	}
-
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].LastActivityAt > out[j].LastActivityAt
-	})
-	return out, nil
+	firstLine := headBytes
+	if nl := bytes.IndexByte(headBytes, '\n'); nl >= 0 {
+		firstLine = headBytes[:nl]
+	}
+	hdr, ok := parseHeader(firstLine)
+	if !ok {
+		return false
+	}
+	if normFilter != "" && normalizePath(hdr.cwd) != normFilter {
+		return false
+	}
+	return true
 }
 
 func walkJSONLFiles(root string) []string {

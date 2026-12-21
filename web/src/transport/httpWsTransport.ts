@@ -5,6 +5,8 @@ import type {
   DirListing,
   EnvironmentInfo,
   ExtensionUIResponse,
+  HistoryListPage,
+  HistoryProjectGroup,
   HistorySessionSummary,
   ImageAttachment,
   ServerEvent,
@@ -262,13 +264,73 @@ export class HttpWsTransport implements AgentTransport {
     limit = 100,
     envId?: string,
   ): Promise<HistorySessionSummary[]> {
+    const page = await this.listHistoryPage({ cwd, limit, envId });
+    return page.sessions;
+  }
+
+  async listHistoryPage(opts?: {
+    cwd?: string;
+    envId?: string;
+    offset?: number;
+    limit?: number;
+  }): Promise<HistoryListPage> {
+    const params = new URLSearchParams();
+    if (opts?.envId) params.set("envId", opts.envId);
+    if (opts?.cwd) params.set("cwd", opts.cwd);
+    if (opts?.offset && opts.offset > 0) {
+      params.set("offset", String(opts.offset));
+    }
+    if (opts?.limit && opts.limit > 0) {
+      params.set("limit", String(opts.limit));
+    }
+    const qs = params.toString();
+    const data = await this.apiGet<{
+      sessions?: HistorySessionSummary[];
+      total?: number;
+      hasMore?: boolean;
+    }>(`/api/sessions/history${qs ? `?${qs}` : ""}`);
+    const sessions = data.sessions ?? [];
+    const total = typeof data.total === "number" ? data.total : sessions.length;
+    const hasMore =
+      typeof data.hasMore === "boolean"
+        ? data.hasMore
+        : (opts?.offset ?? 0) + sessions.length < total;
+    return { sessions, total, hasMore };
+  }
+
+  async listHistoryGroups(
+    perProject = 5,
+    envId?: string,
+  ): Promise<HistoryProjectGroup[]> {
     const params = new URLSearchParams();
     if (envId) params.set("envId", envId);
-    if (cwd) params.set("cwd", cwd);
-    if (limit) params.set("limit", String(limit));
+    if (perProject > 0) params.set("perProject", String(perProject));
     const qs = params.toString();
-    const data = await this.apiGet<{ sessions?: HistorySessionSummary[] }>(
-      `/api/sessions/history${qs ? `?${qs}` : ""}`,
+    const data = await this.apiGet<{ groups?: HistoryProjectGroup[] }>(
+      `/api/sessions/history/groups${qs ? `?${qs}` : ""}`,
+    );
+    return data.groups ?? [];
+  }
+
+  async searchHistory(
+    q: string,
+    opts?: {
+      cwd?: string;
+      envId?: string;
+      limit?: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<HistorySessionSummary[]> {
+    const trimmed = q.trim();
+    if (!trimmed) return [];
+    const params = new URLSearchParams();
+    params.set("q", trimmed);
+    if (opts?.envId) params.set("envId", opts.envId);
+    if (opts?.cwd) params.set("cwd", opts.cwd);
+    if (opts?.limit && opts.limit > 0) params.set("limit", String(opts.limit));
+    const data = await this.apiRequest<{ sessions?: HistorySessionSummary[] }>(
+      `/api/sessions/history/search?${params.toString()}`,
+      { method: "GET", signal: opts?.signal },
     );
     return data.sessions ?? [];
   }

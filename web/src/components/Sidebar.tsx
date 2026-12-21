@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  Clock,
   Copy,
   Folder,
   Monitor,
@@ -14,12 +16,22 @@ import {
 } from "lucide-react";
 import type { HistorySessionSummary } from "../types/protocol";
 import { copyText } from "../lib/clipboard";
-import { basename, compactRelativeTime } from "../lib/format";
+import {
+  basename,
+  compactRelativeTime,
+  formatUpdatedAt,
+} from "../lib/format";
 import { useThemeStore, type ThemeMode } from "../state/themeStore";
-import { useWorkbenchStore } from "../state/workbenchStore";
+import {
+  projectGroupKey,
+  useWorkbenchStore,
+} from "../state/workbenchStore";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 
 const DEFAULT_VISIBLE_SESSIONS = 5;
+const HOVER_CARD_DELAY = 250;
+const HOVER_CARD_WIDTH = 224;
+const HOVER_CARD_EST_HEIGHT = 86;
 
 const THEME_OPTIONS: Array<{ mode: ThemeMode; label: string }> = [
   { mode: "system", label: "跟随系统" },
@@ -35,47 +47,18 @@ interface SessionMenuState {
   left: number;
 }
 
-function groupHistory(
-  sessions: HistorySessionSummary[],
-): Array<{
-  key: string;
-  cwd: string;
-  envId?: string;
-  envLabel?: string;
-  sessions: HistorySessionSummary[];
-}> {
-  const groups: Array<{
-    key: string;
-    cwd: string;
-    envId?: string;
-    envLabel?: string;
-    sessions: HistorySessionSummary[];
-  }> = [];
-  const map = new Map<string, HistorySessionSummary[]>();
-  for (const session of sessions) {
-    const key = `${session.envId || "local"}::${session.cwd}`;
-    let list = map.get(key);
-    if (!list) {
-      list = [];
-      map.set(key, list);
-      groups.push({
-        key,
-        cwd: session.cwd,
-        envId: session.envId,
-        envLabel: session.envLabel,
-        sessions: list,
-      });
-    }
-    list.push(session);
-  }
-  return groups;
+interface HoverCardState {
+  session: HistorySessionSummary;
+  top: number;
+  left: number;
 }
 
 export function Sidebar() {
   const connection = useWorkbenchStore((s) => s.connection);
   const bootstrap = useWorkbenchStore((s) => s.bootstrap);
-  const history = useWorkbenchStore((s) => s.history);
+  const historyGroups = useWorkbenchStore((s) => s.historyGroups);
   const historyLoading = useWorkbenchStore((s) => s.historyLoading);
+  const loadingHistoryGroups = useWorkbenchStore((s) => s.loadingHistoryGroups);
   const tabs = useWorkbenchStore((s) => s.tabs);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
@@ -87,6 +70,9 @@ export function Sidebar() {
     (s) => s.setCommandPaletteOpen,
   );
   const refreshHistory = useWorkbenchStore((s) => s.refreshHistory);
+  const loadMoreProjectHistory = useWorkbenchStore(
+    (s) => s.loadMoreProjectHistory,
+  );
   const openHistorySession = useWorkbenchStore((s) => s.openHistorySession);
   const openNewSession = useWorkbenchStore((s) => s.openNewSession);
   const terminateSession = useWorkbenchStore((s) => s.terminateSession);
@@ -101,8 +87,53 @@ export function Sidebar() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<SessionMenuState | null>(null);
+  const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const sessionMenuRef = useRef<HTMLDivElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  const hideHoverCard = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoverCard(null);
+  };
+
+  const scheduleHoverCard = (
+    session: HistorySessionSummary,
+    rowEl: HTMLElement,
+  ) => {
+    if (isMobile || sessionMenu) return;
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+    }
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      if (!rowEl.isConnected) return;
+      const rect = rowEl.getBoundingClientRect();
+      const left = Math.min(
+        rect.right + 8,
+        window.innerWidth - HOVER_CARD_WIDTH - 8,
+      );
+      const top = Math.max(
+        8,
+        Math.min(
+          rect.top - 6,
+          window.innerHeight - HOVER_CARD_EST_HEIGHT - 8,
+        ),
+      );
+      setHoverCard({ session, top, left });
+    }, HOVER_CARD_DELAY);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -149,7 +180,14 @@ export function Sidebar() {
     };
   }, [sessionMenu]);
 
-  const groups = useMemo(() => groupHistory(history), [history]);
+  const groups = useMemo(
+    () =>
+      historyGroups.map((g) => ({
+        ...g,
+        key: projectGroupKey(g.envId, g.cwd),
+      })),
+    [historyGroups],
+  );
   const activeTab = tabs.find((tab) => tab.sessionId === activeTabId) ?? null;
 
   const findOpenTabId = (session: HistorySessionSummary): string | null => {
@@ -262,6 +300,7 @@ export function Sidebar() {
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
         onScroll={() => {
           if (sessionMenu) setSessionMenu(null);
+          hideHoverCard();
         }}
       >
         {groups.length === 0 ? (
@@ -271,11 +310,14 @@ export function Sidebar() {
         ) : (
           groups.map((group) => {
             const isExpanded = !!expandedGroups[group.key];
-            const hasMore = group.sessions.length > DEFAULT_VISIBLE_SESSIONS;
+            const isLoadingMore = !!loadingHistoryGroups[group.key];
             const visibleSessions = isExpanded
               ? group.sessions
               : group.sessions.slice(0, DEFAULT_VISIBLE_SESSIONS);
-            const hiddenCount = group.sessions.length - visibleSessions.length;
+            const totalCount = Math.max(group.totalCount, group.sessions.length);
+            const hiddenCount = Math.max(0, totalCount - visibleSessions.length);
+            const hasMoreToCollapseOrExpand =
+              totalCount > DEFAULT_VISIBLE_SESSIONS || group.hasMore;
 
             return (
               <div key={group.key} className="mt-2.5 first:mt-1">
@@ -323,6 +365,10 @@ export function Sidebar() {
                     return (
                       <div
                         key={rowKey}
+                        onMouseEnter={(e) =>
+                          scheduleHoverCard(session, e.currentTarget)
+                        }
+                        onMouseLeave={hideHoverCard}
                         className={`group/item relative flex h-8 items-center rounded-[10px] transition-colors duration-150 ${
                           selected
                             ? "bg-active font-medium text-ink"
@@ -334,17 +380,15 @@ export function Sidebar() {
                         <button
                           type="button"
                           onClick={() => {
+                            hideHoverCard();
                             void openHistorySession(session);
                             if (isMobile) setSidebarCollapsed(true);
                           }}
-                          title={session.title || "未命名会话"}
+                          aria-label={session.title || "未命名会话"}
                           className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-left"
                         >
                           {session.isRunning ? (
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 animate-breathe rounded-full bg-warning"
-                              title="运行中"
-                            />
+                            <span className="h-1.5 w-1.5 shrink-0 animate-breathe rounded-full bg-warning" />
                           ) : null}
                           <span className="min-w-0 flex-1 truncate text-[12.5px]">
                             {session.title || "未命名会话"}
@@ -376,6 +420,7 @@ export function Sidebar() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              hideHoverCard();
                               if (menuActive) {
                                 setSessionMenu(null);
                                 return;
@@ -400,7 +445,6 @@ export function Sidebar() {
                                 left,
                               });
                             }}
-                            title="更多操作"
                             aria-label="更多操作"
                             className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-active hover:text-ink"
                           >
@@ -411,19 +455,58 @@ export function Sidebar() {
                     );
                   })}
 
-                  {hasMore ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedGroups((prev) => ({
-                          ...prev,
-                          [group.key]: !prev[group.key],
-                        }))
-                      }
-                      className="flex h-7 w-full items-center rounded-[10px] px-2.5 text-left text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
-                    >
-                      {isExpanded ? "收起" : `展开其余 ${hiddenCount} 条`}
-                    </button>
+                  {hasMoreToCollapseOrExpand ? (
+                    isExpanded ? (
+                      <div className="flex items-center gap-1">
+                        {group.hasMore ? (
+                          <button
+                            type="button"
+                            disabled={isLoadingMore}
+                            onClick={() =>
+                              void loadMoreProjectHistory(group.key)
+                            }
+                            className="flex h-7 flex-1 items-center rounded-[10px] px-2.5 text-left text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink disabled:opacity-60"
+                          >
+                            {isLoadingMore
+                              ? "加载中…"
+                              : `加载更多（剩余 ${hiddenCount} 条）`}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({
+                              ...prev,
+                              [group.key]: false,
+                            }))
+                          }
+                          className={`flex h-7 items-center rounded-[10px] px-2.5 text-left text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink ${
+                            group.hasMore ? "shrink-0" : "w-full"
+                          }`}
+                        >
+                          收起
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isLoadingMore}
+                        onClick={() => {
+                          setExpandedGroups((prev) => ({
+                            ...prev,
+                            [group.key]: true,
+                          }));
+                          if (group.hasMore) {
+                            void loadMoreProjectHistory(group.key);
+                          }
+                        }}
+                        className="flex h-7 w-full items-center rounded-[10px] px-2.5 text-left text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink disabled:opacity-60"
+                      >
+                        {isLoadingMore
+                          ? "加载中…"
+                          : `展开其余 ${hiddenCount} 条`}
+                      </button>
+                    )
                   ) : null}
                 </div>
               </div>
@@ -525,6 +608,38 @@ export function Sidebar() {
           </div>
         ) : null}
       </div>
+
+      {/* Session hover info card (replaces native title tooltip) */}
+      {hoverCard
+        ? createPortal(
+            <div
+              role="tooltip"
+              style={{
+                top: hoverCard.top,
+                left: hoverCard.left,
+                width: HOVER_CARD_WIDTH,
+              }}
+              className="pointer-events-none fixed z-50 rounded-xl border border-line bg-canvas px-3 py-2.5 shadow-pop"
+            >
+              <div className="line-clamp-2 break-words text-[13px] font-medium leading-[18px] text-ink">
+                {hoverCard.session.title || "未命名会话"}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5 text-[11.5px] text-muted">
+                <Folder className="h-3 w-3 shrink-0 text-muted" />
+                <span className="truncate">
+                  {basename(hoverCard.session.cwd)}
+                </span>
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted">
+                <Clock className="h-3 w-3 shrink-0 text-muted" />
+                <span className="truncate">
+                  {formatUpdatedAt(hoverCard.session.lastActivityAt)}
+                </span>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {/* Floating session context menu */}
       {sessionMenu ? (

@@ -17,7 +17,15 @@ type StartSessionInput struct {
 
 // ListHistoryOptions filters and bounds disk-scanned session history.
 type ListHistoryOptions struct {
+	Cwd    string
+	Offset int
+	Limit  int
+}
+
+// SearchHistoryOptions filters and bounds disk-scanned history search.
+type SearchHistoryOptions struct {
 	Cwd   string
+	Query string
 	Limit int
 }
 
@@ -51,4 +59,16 @@ type Provider interface {
 // session history directly from disk for instant preview before subprocess boot completes.
 type TranscriptReader interface {
 	ReadSessionFile(sessionFile string) ([]protocol.ChatMessage, error)
+}
+
+// GroupedHistoryProvider is optionally implemented by providers that can scan
+// disk history directly grouped by workspace directory (with per-project limits and totals).
+type GroupedHistoryProvider interface {
+	ListHistoryGroups(ctx context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error)
+	ListHistoryPage(ctx context.Context, opts ListHistoryOptions) (protocol.HistoryListResponse, error)
+}
+
+// HistorySearcher is optionally implemented by providers that support full-disk keyword search.
+type HistorySearcher interface {
+	SearchHistory(ctx context.Context, opts SearchHistoryOptions) ([]protocol.HistorySessionSummary, error)
 }

@@ -43,6 +43,22 @@ export function compactRelativeTime(iso: string, now: number = Date.now()): stri
   return `${Math.floor(day / 365)}y`;
 }
 
+/** Sidebar hover card timestamp, e.g. "更新于 12月11日, 16:05". */
+export function formatUpdatedAt(
+  iso: string,
+  now: number = Date.now(),
+): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const date = `${d.getMonth() + 1}月${d.getDate()}日`;
+  const yearPrefix =
+    d.getFullYear() === new Date(now).getFullYear() ? "" : `${d.getFullYear()}年`;
+  return `更新于 ${yearPrefix}${date}, ${hh}:${mm}`;
+}
+
 export function compactTimestampAgo(
   timestamp: number | undefined,
   now: number = Date.now(),

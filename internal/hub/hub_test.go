@@ -73,6 +73,52 @@ func (f *fakeRemote) ListActive(_ context.Context) ([]protocol.ActiveSessionStat
 func (f *fakeRemote) ListHistory(_ context.Context, _ string, _ int) ([]protocol.HistorySessionSummary, error) {
 	return f.history, nil
 }
+func (f *fakeRemote) ListHistoryPage(_ context.Context, _ string, offset, limit int) (protocol.HistoryListResponse, error) {
+	total := len(f.history)
+	if offset >= total {
+		return protocol.HistoryListResponse{Sessions: []protocol.HistorySessionSummary{}, Total: total}, nil
+	}
+	items := f.history[offset:]
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return protocol.HistoryListResponse{
+		Sessions: items,
+		Total:    total,
+		HasMore:  offset+len(items) < total,
+	}, nil
+}
+func (f *fakeRemote) ListHistoryGroups(_ context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error) {
+	byCwd := make(map[string]*protocol.HistoryProjectGroup)
+	for _, item := range f.history {
+		g, ok := byCwd[item.Cwd]
+		if !ok {
+			g = &protocol.HistoryProjectGroup{
+				EnvID:    f.env.ID,
+				EnvLabel: f.env.Label,
+				Cwd:      item.Cwd,
+			}
+			byCwd[item.Cwd] = g
+		}
+		g.Sessions = append(g.Sessions, item)
+		g.TotalCount++
+	}
+	out := make([]protocol.HistoryProjectGroup, 0, len(byCwd))
+	for _, g := range byCwd {
+		if perProjectLimit > 0 && len(g.Sessions) > perProjectLimit {
+			g.Sessions = g.Sessions[:perProjectLimit]
+		}
+		g.HasMore = g.TotalCount > len(g.Sessions)
+		if len(g.Sessions) > 0 {
+			g.LastActivityAt = g.Sessions[0].LastActivityAt
+		}
+		out = append(out, *g)
+	}
+	return out, nil
+}
+func (f *fakeRemote) SearchHistory(_ context.Context, _, _ string, _ int) ([]protocol.HistorySessionSummary, error) {
+	return f.history, nil
+}
 func (f *fakeRemote) OpenSession(_ context.Context, req protocol.OpenSessionRequest) (protocol.SessionSnapshotResponse, error) {
 	f.opened = append(f.opened, req)
 	return protocol.SessionSnapshotResponse{

@@ -31,6 +31,9 @@ type RemoteBackend interface {
 	IsRunning() bool
 	EnsureReady(ctx context.Context) error
 	ListHistory(ctx context.Context, cwd string, limit int) ([]protocol.HistorySessionSummary, error)
+	ListHistoryPage(ctx context.Context, cwd string, offset, limit int) (protocol.HistoryListResponse, error)
+	ListHistoryGroups(ctx context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error)
+	SearchHistory(ctx context.Context, cwd, query string, limit int) ([]protocol.HistorySessionSummary, error)
 	ListActive(ctx context.Context) ([]protocol.ActiveSessionState, error)
 	OpenSession(ctx context.Context, req protocol.OpenSessionRequest) (protocol.SessionSnapshotResponse, error)
 	GetSession(ctx context.Context, remoteSessionID string) (protocol.SessionSnapshotResponse, error)
@@ -453,9 +456,20 @@ func (b *WSLBackend) doJSON(ctx context.Context, method, path string, body any, 
 }
 
 func (b *WSLBackend) ListHistory(ctx context.Context, cwd string, limit int) ([]protocol.HistorySessionSummary, error) {
+	page, err := b.ListHistoryPage(ctx, cwd, 0, limit)
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+func (b *WSLBackend) ListHistoryPage(ctx context.Context, cwd string, offset, limit int) (protocol.HistoryListResponse, error) {
 	q := url.Values{}
 	if cwd != "" {
 		q.Set("cwd", cwd)
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
@@ -464,6 +478,55 @@ func (b *WSLBackend) ListHistory(ctx context.Context, cwd string, limit int) ([]
 	if enc := q.Encode(); enc != "" {
 		path += "?" + enc
 	}
+	var res protocol.HistoryListResponse
+	if err := b.doJSON(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return protocol.HistoryListResponse{}, err
+	}
+	for i := range res.Sessions {
+		res.Sessions[i].EnvID = b.envID
+		res.Sessions[i].EnvLabel = b.envLabel
+	}
+	if res.Sessions == nil {
+		res.Sessions = []protocol.HistorySessionSummary{}
+	}
+	return res, nil
+}
+
+func (b *WSLBackend) ListHistoryGroups(ctx context.Context, perProjectLimit int) ([]protocol.HistoryProjectGroup, error) {
+	path := "/api/sessions/history/groups"
+	if perProjectLimit > 0 {
+		path += "?perProject=" + strconv.Itoa(perProjectLimit)
+	}
+	var res struct {
+		Groups []protocol.HistoryProjectGroup `json:"groups"`
+	}
+	if err := b.doJSON(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return nil, err
+	}
+	for i := range res.Groups {
+		res.Groups[i].EnvID = b.envID
+		res.Groups[i].EnvLabel = b.envLabel
+		for j := range res.Groups[i].Sessions {
+			res.Groups[i].Sessions[j].EnvID = b.envID
+			res.Groups[i].Sessions[j].EnvLabel = b.envLabel
+		}
+	}
+	if res.Groups == nil {
+		res.Groups = []protocol.HistoryProjectGroup{}
+	}
+	return res.Groups, nil
+}
+
+func (b *WSLBackend) SearchHistory(ctx context.Context, cwd, query string, limit int) ([]protocol.HistorySessionSummary, error) {
+	q := url.Values{}
+	q.Set("q", query)
+	if cwd != "" {
+		q.Set("cwd", cwd)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/api/sessions/history/search?" + q.Encode()
 	var res struct {
 		Sessions []protocol.HistorySessionSummary `json:"sessions"`
 	}
@@ -473,6 +536,9 @@ func (b *WSLBackend) ListHistory(ctx context.Context, cwd string, limit int) ([]
 	for i := range res.Sessions {
 		res.Sessions[i].EnvID = b.envID
 		res.Sessions[i].EnvLabel = b.envLabel
+	}
+	if res.Sessions == nil {
+		res.Sessions = []protocol.HistorySessionSummary{}
 	}
 	return res.Sessions, nil
 }

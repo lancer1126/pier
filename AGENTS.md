@@ -22,7 +22,6 @@
   - 前端静态产物由 `internal/server` 通过 `//go:embed all:webdist` 内嵌（URL 路径统一使用 `path.Clean`，禁止 `filepath.Clean` 以防 Windows 反斜杠破坏 `embed.FS`）。
 
 ---
-
 ## 3. 常用开发与构建命令
 
 在 WSL 环境下执行（`Makefile` 已内置 Linux `PATH`）：
@@ -31,7 +30,6 @@
 - `make test`：运行 `go test -race ./...`、`CGO_ENABLED=0 go test ./...`、前端 `tsc --noEmit` 与 Vitest。
 - `make build`：构建前端 -> Linux `bin/pierd` -> 压缩嵌入 `cmd/pier-desktop/embed/pierd.gz` -> Windows `bin/pier.exe` -> NSIS 安装包 `bin/pier-setup-0.2.0.exe`。
 - `make clean`：清理 `bin/` 与临时 `pierd.gz`。
-
 ---
 
 ## 4. 工程红线与避坑清单

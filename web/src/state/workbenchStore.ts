@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   BootstrapInfo,
   ExtensionUIResponse,
+  HistoryProjectGroup,
   HistorySessionSummary,
   ImageAttachment,
   ServerEvent,
@@ -52,7 +53,9 @@ export interface WorkbenchState {
   sessions: Record<string, SessionStreamState>;
 
   history: HistorySessionSummary[];
+  historyGroups: HistoryProjectGroup[];
   historyLoading: boolean;
+  loadingHistoryGroups: Record<string, boolean>;
 
   sidebarCollapsed: boolean;
   workspacePickerOpen: boolean;
@@ -61,6 +64,7 @@ export interface WorkbenchState {
 
   init: (transport: AgentTransport) => Promise<void>;
   refreshHistory: () => Promise<void>;
+  loadMoreProjectHistory: (groupKey: string, limit?: number) => Promise<void>;
   openHistorySession: (summary: HistorySessionSummary) => Promise<void>;
   openNewSession: (
     cwd: string,
@@ -105,6 +109,52 @@ export interface WorkbenchState {
 }
 
 let detachTransport: (() => void) | null = null;
+
+export function projectGroupKey(envId: string | undefined, cwd: string): string {
+  return `${envId || "local"}::${cwd}`;
+}
+
+const DEFAULT_HISTORY_PER_PROJECT = 5;
+const LOAD_MORE_PROJECT_LIMIT = 50;
+
+function flattenHistoryGroups(
+  groups: HistoryProjectGroup[],
+): HistorySessionSummary[] {
+  const out: HistorySessionSummary[] = [];
+  for (const g of groups) {
+    for (const s of g.sessions) {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+function groupFlatHistory(
+  sessions: HistorySessionSummary[],
+): HistoryProjectGroup[] {
+  const map = new Map<string, HistoryProjectGroup>();
+  const groups: HistoryProjectGroup[] = [];
+  for (const session of sessions) {
+    const key = projectGroupKey(session.envId, session.cwd);
+    let g = map.get(key);
+    if (!g) {
+      g = {
+        envId: session.envId,
+        envLabel: session.envLabel,
+        cwd: session.cwd,
+        sessions: [],
+        totalCount: 0,
+        hasMore: false,
+        lastActivityAt: session.lastActivityAt,
+      };
+      map.set(key, g);
+      groups.push(g);
+    }
+    g.sessions.push(session);
+    g.totalCount++;
+  }
+  return groups;
+}
 
 function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
@@ -178,7 +228,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     activeTabId: null,
     sessions: {},
     history: [],
+    historyGroups: [],
     historyLoading: false,
+    loadingHistoryGroups: {},
     sidebarCollapsed: false,
     workspacePickerOpen: false,
     commandPaletteOpen: false,
@@ -259,12 +311,84 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       if (!transport) return;
       set({ historyLoading: true });
       try {
-        const sessions = await transport.listHistory();
-        set({ history: sessions });
+        if (typeof transport.listHistoryGroups === "function") {
+          const groups = await transport.listHistoryGroups(
+            DEFAULT_HISTORY_PER_PROJECT,
+          );
+          set({
+            historyGroups: groups,
+            history: flattenHistoryGroups(groups),
+            loadingHistoryGroups: {},
+          });
+        } else {
+          const sessions = await transport.listHistory();
+          set({
+            history: sessions,
+            historyGroups: groupFlatHistory(sessions),
+            loadingHistoryGroups: {},
+          });
+        }
       } catch (err) {
         addToast("error", errorMessage(err, "加载历史会话失败"));
       } finally {
         set({ historyLoading: false });
+      }
+    },
+
+    async loadMoreProjectHistory(groupKey, limit = LOAD_MORE_PROJECT_LIMIT) {
+      const state = get();
+      const transport = state.transport;
+      if (!transport || typeof transport.listHistoryPage !== "function") return;
+      if (state.loadingHistoryGroups[groupKey]) return;
+
+      const target = state.historyGroups.find(
+        (g) => projectGroupKey(g.envId, g.cwd) === groupKey,
+      );
+      if (!target || !target.hasMore) return;
+
+      set((s) => ({
+        loadingHistoryGroups: { ...s.loadingHistoryGroups, [groupKey]: true },
+      }));
+      try {
+        const page = await transport.listHistoryPage({
+          envId: target.envId,
+          cwd: target.cwd,
+          offset: target.sessions.length,
+          limit,
+        });
+        set((s) => {
+          const nextGroups = s.historyGroups.map((g) => {
+            if (projectGroupKey(g.envId, g.cwd) !== groupKey) return g;
+            const seen = new Set(
+              g.sessions.map((item) => item.sessionFile || item.id),
+            );
+            const appended = page.sessions.filter(
+              (item) => !seen.has(item.sessionFile || item.id),
+            );
+            const merged = [...g.sessions, ...appended];
+            const totalCount = Math.max(page.total, merged.length);
+            const hasMore =
+              page.hasMore && appended.length > 0 && merged.length < totalCount;
+            return {
+              ...g,
+              sessions: merged,
+              totalCount,
+              hasMore,
+            };
+          });
+          return {
+            historyGroups: nextGroups,
+            history: flattenHistoryGroups(nextGroups),
+          };
+        });
+      } catch (err) {
+        addToast("error", errorMessage(err, "加载更多历史会话失败"));
+      } finally {
+        set((s) => {
+          const next = { ...s.loadingHistoryGroups };
+          delete next[groupKey];
+          return { loadingHistoryGroups: next };
+        });
       }
     },
 
@@ -705,6 +829,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         }
 
         let history = state.history;
+        let historyGroups = state.historyGroups;
         const affectsHistory =
           event.type === "state_changed" ||
           event.type === "session_snapshot" ||
@@ -715,28 +840,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           event.type === "compaction_start" ||
           event.type === "compaction_end" ||
           event.type === "message_end";
-        if (affectsHistory && history.length > 0) {
+        if (affectsHistory && (history.length > 0 || historyGroups.length > 0)) {
           const nextStreaming = nextView.state?.isStreaming ?? false;
-          history = history.map((item) => {
+          const exited = event.type === "process_exit";
+          const patchItem = (item: HistorySessionSummary): HistorySessionSummary => {
             const matchesTab =
               tab &&
               ((tab.sessionFile && item.sessionFile === tab.sessionFile) ||
                 (tab.historyId && item.id === tab.historyId) ||
                 (item.cwd === tab.cwd && !tab.sessionFile && !tab.historyId));
-            if (matchesTab) {
-              const exited = event.type === "process_exit";
-              return {
-                ...item,
-                isActive: !exited,
-                isRunning: exited ? false : nextStreaming,
-                title: nextView.state?.title || item.title,
-              };
-            }
-            return item;
-          });
+            if (!matchesTab) return item;
+            return {
+              ...item,
+              isActive: !exited,
+              isRunning: exited ? false : nextStreaming,
+              title: nextView.state?.title || item.title,
+            };
+          };
+          if (history.length > 0) {
+            history = history.map(patchItem);
+          }
+          if (historyGroups.length > 0) {
+            historyGroups = historyGroups.map((g) => ({
+              ...g,
+              sessions: g.sessions.map(patchItem),
+            }));
+          }
         }
 
-        return { sessions, tabs, history };
+        return { sessions, tabs, history, historyGroups };
       });
     },
   };
@@ -756,7 +888,9 @@ export function resetWorkbenchStore(): void {
     activeTabId: null,
     sessions: {},
     history: [],
+    historyGroups: [],
     historyLoading: false,
+    loadingHistoryGroups: {},
     sidebarCollapsed: false,
     workspacePickerOpen: false,
     commandPaletteOpen: false,

@@ -115,6 +115,18 @@ func (h *Hub) remote(envID string) (RemoteBackend, bool) {
 
 // ListHistory aggregates history from local and remote environments (or filters to one envId).
 func (h *Hub) ListHistory(ctx context.Context, envID, cwd string, limit int) ([]protocol.HistorySessionSummary, error) {
+	page, err := h.ListHistoryPage(ctx, envID, cwd, 0, limit)
+	if err != nil {
+		return nil, err
+	}
+	return page.Sessions, nil
+}
+
+// ListHistoryPage aggregates paginated history from local and remote environments.
+func (h *Hub) ListHistoryPage(ctx context.Context, envID, cwd string, offset, limit int) (protocol.HistoryListResponse, error) {
+	if offset < 0 {
+		offset = 0
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -127,21 +139,117 @@ func (h *Hub) ListHistory(ctx context.Context, envID, cwd string, limit int) ([]
 	if envID != "" && envID != LocalEnvID {
 		rb, ok := h.remote(envID)
 		if !ok {
+			return protocol.HistoryListResponse{}, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, envID)
+		}
+		return rb.ListHistoryPage(ctx, cwd, offset, limit)
+	}
+
+	// Single local environment (explicit envId=local or cwd targeting local).
+	if envID == LocalEnvID || cwd != "" {
+		page, err := h.local.ListHistoryPage(ctx, cwd, offset, limit)
+		if err != nil {
+			return protocol.HistoryListResponse{}, err
+		}
+		for i := range page.Sessions {
+			page.Sessions[i].EnvID = h.localEnv.ID
+			page.Sessions[i].EnvLabel = h.localEnv.Label
+		}
+		if page.Sessions == nil {
+			page.Sessions = []protocol.HistorySessionSummary{}
+		}
+		return page, nil
+	}
+
+	// Unfiltered cross-environment listing: fetch offset+limit from each env and merge.
+	fetchLimit := offset + limit
+	var all []protocol.HistorySessionSummary
+	if localPage, err := h.local.ListHistoryPage(ctx, "", 0, fetchLimit); err == nil {
+		for i := range localPage.Sessions {
+			localPage.Sessions[i].EnvID = h.localEnv.ID
+			localPage.Sessions[i].EnvLabel = h.localEnv.Label
+		}
+		all = append(all, localPage.Sessions...)
+	}
+
+	h.mu.RLock()
+	remotes := make([]RemoteBackend, 0, len(h.order))
+	for _, id := range h.order {
+		if rb, ok := h.remotes[id]; ok {
+			remotes = append(remotes, rb)
+		}
+	}
+	h.mu.RUnlock()
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for idx, rb := range remotes {
+		// Always query already-running backends and the primary (first) WSL distro.
+		if !rb.IsRunning() && idx > 0 {
+			continue
+		}
+		wg.Add(1)
+		go func(b RemoteBackend) {
+			defer wg.Done()
+			if page, err := b.ListHistoryPage(ctx, "", 0, fetchLimit); err == nil {
+				mu.Lock()
+				all = append(all, page.Sessions...)
+				mu.Unlock()
+			}
+		}(rb)
+	}
+	wg.Wait()
+
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].LastActivityAt > all[j].LastActivityAt
+	})
+	total := len(all)
+	if offset >= len(all) {
+		return protocol.HistoryListResponse{
+			Sessions: []protocol.HistorySessionSummary{},
+			Total:    total,
+			HasMore:  false,
+		}, nil
+	}
+	all = all[offset:]
+	if len(all) > limit {
+		all = all[:limit]
+	}
+	if all == nil {
+		all = []protocol.HistorySessionSummary{}
+	}
+	return protocol.HistoryListResponse{
+		Sessions: all,
+		Total:    total,
+		HasMore:  offset+len(all) < total,
+	}, nil
+}
+
+// ListHistoryGroups aggregates per-project history groups across local and remote environments.
+func (h *Hub) ListHistoryGroups(ctx context.Context, envID string, perProjectLimit int) ([]protocol.HistoryProjectGroup, error) {
+	if perProjectLimit <= 0 {
+		perProjectLimit = 5
+	}
+	if envID != "" && envID != LocalEnvID {
+		rb, ok := h.remote(envID)
+		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, envID)
 		}
-		return rb.ListHistory(ctx, cwd, limit)
+		return rb.ListHistoryGroups(ctx, perProjectLimit)
 	}
 
-	var all []protocol.HistorySessionSummary
-	if localItems, err := h.local.ListHistory(ctx, cwd, limit); err == nil {
-		for i := range localItems {
-			localItems[i].EnvID = h.localEnv.ID
-			localItems[i].EnvLabel = h.localEnv.Label
+	var all []protocol.HistoryProjectGroup
+	if localGroups, err := h.local.ListHistoryGroups(ctx, perProjectLimit); err == nil {
+		for i := range localGroups {
+			localGroups[i].EnvID = h.localEnv.ID
+			localGroups[i].EnvLabel = h.localEnv.Label
+			for j := range localGroups[i].Sessions {
+				localGroups[i].Sessions[j].EnvID = h.localEnv.ID
+				localGroups[i].Sessions[j].EnvLabel = h.localEnv.Label
+			}
 		}
-		all = append(all, localItems...)
+		all = append(all, localGroups...)
 	}
 
-	// If no explicit envID filter was passed, also include remote WSL environments.
 	if envID == "" {
 		h.mu.RLock()
 		remotes := make([]RemoteBackend, 0, len(h.order))
@@ -155,14 +263,84 @@ func (h *Hub) ListHistory(ctx context.Context, envID, cwd string, limit int) ([]
 		var wg sync.WaitGroup
 		var mu sync.Mutex
 		for idx, rb := range remotes {
-			// Always query already-running backends and the primary (first) WSL distro.
 			if !rb.IsRunning() && idx > 0 {
 				continue
 			}
 			wg.Add(1)
 			go func(b RemoteBackend) {
 				defer wg.Done()
-				if items, err := b.ListHistory(ctx, "", limit); err == nil {
+				if groups, err := b.ListHistoryGroups(ctx, perProjectLimit); err == nil {
+					mu.Lock()
+					all = append(all, groups...)
+					mu.Unlock()
+				}
+			}(rb)
+		}
+		wg.Wait()
+	}
+
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].LastActivityAt > all[j].LastActivityAt
+	})
+	if all == nil {
+		all = []protocol.HistoryProjectGroup{}
+	}
+	return all, nil
+}
+
+// SearchHistory searches persisted sessions across local and remote environments.
+func (h *Hub) SearchHistory(ctx context.Context, envID, cwd, query string, limit int) ([]protocol.HistorySessionSummary, error) {
+	if strings.TrimSpace(query) == "" {
+		return []protocol.HistorySessionSummary{}, nil
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	if cwd != "" {
+		resolvedEnv, resolvedCwd := ResolveTarget(envID, cwd)
+		envID = resolvedEnv
+		cwd = resolvedCwd
+	}
+
+	if envID != "" && envID != LocalEnvID {
+		rb, ok := h.remote(envID)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrEnvironmentNotFound, envID)
+		}
+		return rb.SearchHistory(ctx, cwd, query, limit)
+	}
+
+	var all []protocol.HistorySessionSummary
+	if localItems, err := h.local.SearchHistory(ctx, cwd, query, limit); err == nil {
+		for i := range localItems {
+			localItems[i].EnvID = h.localEnv.ID
+			localItems[i].EnvLabel = h.localEnv.Label
+		}
+		all = append(all, localItems...)
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	if envID == "" {
+		h.mu.RLock()
+		remotes := make([]RemoteBackend, 0, len(h.order))
+		for _, id := range h.order {
+			if rb, ok := h.remotes[id]; ok {
+				remotes = append(remotes, rb)
+			}
+		}
+		h.mu.RUnlock()
+
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for idx, rb := range remotes {
+			if !rb.IsRunning() && idx > 0 {
+				continue
+			}
+			wg.Add(1)
+			go func(b RemoteBackend) {
+				defer wg.Done()
+				if items, err := b.SearchHistory(ctx, "", query, limit); err == nil {
 					mu.Lock()
 					all = append(all, items...)
 					mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,5 +323,94 @@ for raw in sys.stdin:
 	}
 	if !sawDelta || !sawExtReq {
 		t.Fatalf("missing expected events: sawDelta=%v sawExtReq=%v", sawDelta, sawExtReq)
+	}
+}
+
+func TestScanHistoryGroupsAndPagination(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "sessions")
+	hotDir := filepath.Join(root, "--home-projects-hot--")
+	coldDir := filepath.Join(root, "--home-projects-cold--")
+	if err := os.MkdirAll(hotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(coldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeSession := func(dir, name, id, cwd, title string, ts time.Time) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		line1 := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":%q,"cwd":%q}`, id, ts.UTC().Format(time.RFC3339), cwd)
+		line2 := fmt.Sprintf(`{"type":"message","id":"u1","parentId":null,"timestamp":%q,"message":{"role":"user","content":%q}}`, ts.UTC().Format(time.RFC3339), title)
+		if err := os.WriteFile(p, []byte(line1+"\n"+line2+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 8; i++ {
+		writeSession(hotDir, fmt.Sprintf("hot-%02d.jsonl", i), fmt.Sprintf("hot-%d", i), "/home/projects/hot", fmt.Sprintf("Hot %d", i), base.Add(time.Duration(i)*time.Minute))
+	}
+	// Corrupted file in hotDir should be skipped when scanned and not break totals for scanned items.
+	_ = os.WriteFile(filepath.Join(hotDir, "broken.jsonl"), []byte("not-json\n"), 0o644)
+	_ = os.Chtimes(filepath.Join(hotDir, "broken.jsonl"), base.Add(20*time.Minute), base.Add(20*time.Minute))
+
+	for i := 0; i < 2; i++ {
+		writeSession(coldDir, fmt.Sprintf("cold-%02d.jsonl", i), fmt.Sprintf("cold-%d", i), "/home/projects/cold", fmt.Sprintf("Cold %d", i), base.Add(-time.Duration(10-i)*time.Hour))
+	}
+
+	cfg := ScannerConfig{SessionDir: root}
+	groups, err := ScanHistoryGroups(5, cfg)
+	if err != nil {
+		t.Fatalf("ScanHistoryGroups failed: %v", err)
+	}
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 project groups, got %d: %+v", len(groups), groups)
+	}
+	if groups[0].Cwd != "/home/projects/hot" || len(groups[0].Sessions) != 5 || groups[0].TotalCount != 8 || !groups[0].HasMore {
+		t.Fatalf("unexpected hot group: cwd=%q len=%d total=%d hasMore=%v", groups[0].Cwd, len(groups[0].Sessions), groups[0].TotalCount, groups[0].HasMore)
+	}
+	if groups[1].Cwd != "/home/projects/cold" || len(groups[1].Sessions) != 2 || groups[1].TotalCount != 2 || groups[1].HasMore {
+		t.Fatalf("unexpected cold group: cwd=%q len=%d total=%d hasMore=%v", groups[1].Cwd, len(groups[1].Sessions), groups[1].TotalCount, groups[1].HasMore)
+	}
+
+	// Paginate remaining sessions for hot project starting at offset 5.
+	page, err := ScanHistorySessionsPage("/home/projects/hot", 5, 10, cfg)
+	if err != nil {
+		t.Fatalf("ScanHistorySessionsPage failed: %v", err)
+	}
+	if len(page.Sessions) != 3 || page.Total != 8 || page.HasMore {
+		t.Fatalf("unexpected hot page 2: len=%d total=%d hasMore=%v", len(page.Sessions), page.Total, page.HasMore)
+	}
+	if page.Sessions[0].ID != "hot-2" || page.Sessions[2].ID != "hot-0" {
+		t.Fatalf("unexpected order on page 2: %+v", page.Sessions)
+	}
+
+	// Full-disk keyword search finds older sessions beyond the per-project 5-item cap.
+	found, err := SearchHistorySessions(context.Background(), "", "hot 0", 10, cfg)
+	if err != nil {
+		t.Fatalf("SearchHistorySessions failed: %v", err)
+	}
+	if len(found) != 1 || found[0].ID != "hot-0" {
+		t.Fatalf("expected to find oldest hot-0 session via search, got %+v", found)
+	}
+
+	foundCold, err := SearchHistorySessions(context.Background(), "", "cold", 10, cfg)
+	if err != nil {
+		t.Fatalf("SearchHistorySessions cold failed: %v", err)
+	}
+	if len(foundCold) != 2 {
+		t.Fatalf("expected 2 cold sessions, got %d", len(foundCold))
+	}
+
+	// Respects context cancellation.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := SearchHistorySessions(canceledCtx, "", "hot", 10, cfg); err == nil {
+		t.Fatalf("expected error on canceled context")
 	}
 }

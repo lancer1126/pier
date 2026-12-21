@@ -5,6 +5,8 @@ import type {
   ClientFrame,
   DirListing,
   ExtensionUIResponse,
+  HistoryListPage,
+  HistoryProjectGroup,
   HistorySessionSummary,
   ImageAttachment,
   ServerEvent,
@@ -61,6 +63,25 @@ export interface AgentTransport {
     cwd?: string,
     limit?: number,
     envId?: string,
+  ): Promise<HistorySessionSummary[]>;
+  listHistoryPage(opts?: {
+    cwd?: string;
+    envId?: string;
+    offset?: number;
+    limit?: number;
+  }): Promise<HistoryListPage>;
+  listHistoryGroups(
+    perProject?: number,
+    envId?: string,
+  ): Promise<HistoryProjectGroup[]>;
+  searchHistory(
+    q: string,
+    opts?: {
+      cwd?: string;
+      envId?: string;
+      limit?: number;
+      signal?: AbortSignal;
+    },
   ): Promise<HistorySessionSummary[]>;
   listActiveSessions(): Promise<ActiveSessionState[]>;
   openSession(req: OpenSessionRequest): Promise<SessionResponse>;

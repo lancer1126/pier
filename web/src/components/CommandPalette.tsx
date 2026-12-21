@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   Folder,
+  Loader2,
   MessageSquare,
   Monitor,
   Moon,
@@ -17,9 +18,13 @@ import {
   Search,
   Sun,
 } from "lucide-react";
+import type { HistorySessionSummary } from "../types/protocol";
 import { basename, relativeTime } from "../lib/format";
 import { useThemeStore } from "../state/themeStore";
 import { useWorkbenchStore } from "../state/workbenchStore";
+
+const SEARCH_DEBOUNCE_MS = 200;
+const REMOTE_SEARCH_LIMIT = 30;
 
 interface PaletteItem {
   id: string;
@@ -35,18 +40,59 @@ export function CommandPalette() {
   const open = useWorkbenchStore((s) => s.commandPaletteOpen);
   const setOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen);
   const history = useWorkbenchStore((s) => s.history);
+  const transport = useWorkbenchStore((s) => s.transport);
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
   const themeMode = useThemeStore((s) => s.mode);
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [remoteSessions, setRemoteSessions] = useState<HistorySessionSummary[]>(
+    [],
+  );
+  const [searching, setSearching] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
+    setRemoteSessions([]);
+    setSearching(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (!trimmed || !transport || typeof transport.searchHistory !== "function") {
+      setRemoteSessions([]);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void transport
+        .searchHistory(trimmed, {
+          limit: REMOTE_SEARCH_LIMIT,
+          signal: controller.signal,
+        })
+        .then((sessions) => {
+          if (controller.signal.aborted) return;
+          setRemoteSessions(sessions);
+          setSearching(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setSearching(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query, transport]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const actions: PaletteItem[] = [
@@ -121,7 +167,22 @@ export function CommandPalette() {
       },
     ];
 
-    const sessionItems: PaletteItem[] = history.map((session) => ({
+    const mergedSessions: HistorySessionSummary[] = [];
+    const seen = new Set<string>();
+    const addSession = (session: HistorySessionSummary) => {
+      const key = session.sessionFile || `${session.cwd}:${session.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      mergedSessions.push(session);
+    };
+    if (query.trim()) {
+      for (const s of remoteSessions) addSession(s);
+      for (const s of history) addSession(s);
+    } else {
+      for (const s of history) addSession(s);
+    }
+
+    const sessionItems: PaletteItem[] = mergedSessions.map((session) => ({
       id: `session:${session.sessionFile || `${session.cwd}:${session.id}`}`,
       label: session.title || "未命名会话",
       hint: `${basename(session.cwd)} · ${relativeTime(session.lastActivityAt)}`,
@@ -136,7 +197,7 @@ export function CommandPalette() {
     }));
 
     return [...actions, ...sessionItems];
-  }, [history, sidebarCollapsed, themeMode]);
+  }, [history, query, remoteSessions, sidebarCollapsed, themeMode]);
 
   const filtered = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -211,9 +272,12 @@ export function CommandPalette() {
               setActiveIndex(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="搜索会话或执行操作…"
+            placeholder="搜索全部历史会话或执行操作…"
             className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint"
           />
+          {searching ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-faint" />
+          ) : null}
           <kbd className="rounded border border-line bg-subtle px-1.5 py-0.5 text-[10px] text-faint">
             Esc
           </kbd>
@@ -225,7 +289,7 @@ export function CommandPalette() {
         >
           {filtered.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-faint">
-              没有匹配的结果
+              {searching ? "正在搜索全部历史会话…" : "没有匹配的结果"}
             </div>
           ) : (
             filtered.map((item, index) => {
