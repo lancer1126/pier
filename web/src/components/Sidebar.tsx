@@ -22,6 +22,7 @@ import {
 } from "../lib/format";
 import { useThemeStore, type ThemeMode } from "../state/themeStore";
 import {
+  DEFAULT_SIDEBAR_WIDTH,
   projectGroupKey,
   useWorkbenchStore,
 } from "../state/workbenchStore";
@@ -52,6 +53,37 @@ interface HoverCardState {
   left: number;
 }
 
+function ProjectFolderIcon({ active }: { active: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`h-4 w-4 shrink-0 transition-colors duration-150 ${
+        active
+          ? "text-blue-600/90 dark:text-blue-400"
+          : "text-muted/80"
+      }`}
+    >
+      {active ? (
+        <path
+          d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
+          className="fill-blue-500/20 dark:fill-blue-400/25"
+        />
+      ) : (
+        <path
+          d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+          className="fill-ink/[0.08] dark:fill-ink/[0.12]"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function Sidebar() {
   const connection = useWorkbenchStore((s) => s.connection);
   const bootstrap = useWorkbenchStore((s) => s.bootstrap);
@@ -61,7 +93,11 @@ export function Sidebar() {
   const tabs = useWorkbenchStore((s) => s.tabs);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
+  const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth);
+  const sidebarResizing = useWorkbenchStore((s) => s.sidebarResizing);
   const setSidebarCollapsed = useWorkbenchStore((s) => s.setSidebarCollapsed);
+  const setSidebarWidth = useWorkbenchStore((s) => s.setSidebarWidth);
+  const setSidebarResizing = useWorkbenchStore((s) => s.setSidebarResizing);
   const setWorkspacePickerOpen = useWorkbenchStore(
     (s) => s.setWorkspacePickerOpen,
   );
@@ -83,6 +119,9 @@ export function Sidebar() {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {},
   );
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<SessionMenuState | null>(null);
   const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
@@ -243,8 +282,36 @@ export function Sidebar() {
     return "本机";
   }, [activeTab?.envLabel, bootstrap]);
 
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    hideHoverCard();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setSidebarResizing(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: PointerEvent) => {
+      setSidebarWidth(startWidth + (ev.clientX - startX));
+    };
+    const onUp = () => {
+      setSidebarResizing(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   const content = (
-    <div className="flex h-full w-[236px] flex-col bg-shell select-none">
+    <div className="flex h-full w-full flex-col bg-shell select-none">
       {/* Top action buttons */}
       <div className="shrink-0 space-y-1 px-2.5 pb-2 pt-1">
         <button
@@ -296,6 +363,11 @@ export function Sidebar() {
           </div>
         ) : (
           groups.map((group) => {
+            const isProjectCollapsed = !!collapsedGroups[group.key];
+            const isActiveProject =
+              !!activeTab &&
+              activeTab.cwd === group.cwd &&
+              (activeTab.envId || "local") === (group.envId || "local");
             const isExpanded = !!expandedGroups[group.key];
             const isLoadingMore = !!loadingHistoryGroups[group.key];
             const visibleSessions = isExpanded
@@ -309,18 +381,46 @@ export function Sidebar() {
             return (
               <div key={group.key} className="mt-2.5 first:mt-1">
                 <div
-                  className="group/folder flex h-7 items-center gap-1.5 rounded-[10px] px-2 text-[12px] text-muted transition-colors duration-150 hover:bg-hover/70"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={!isProjectCollapsed}
+                  onClick={() => {
+                    hideHoverCard();
+                    setCollapsedGroups((prev) => ({
+                      ...prev,
+                      [group.key]: !prev[group.key],
+                    }));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      hideHoverCard();
+                      setCollapsedGroups((prev) => ({
+                        ...prev,
+                        [group.key]: !prev[group.key],
+                      }));
+                    }
+                  }}
+                  className={`group/folder flex h-7 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-[12px] transition-colors duration-150 hover:bg-hover/70 hover:text-ink ${
+                    isActiveProject ? "text-ink" : "text-muted"
+                  }`}
                   title={
                     group.envLabel
                       ? `${group.envLabel} · ${group.cwd}`
                       : group.cwd
                   }
                 >
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-faint" />
+                  <ProjectFolderIcon active={isActiveProject} />
                   <span className="min-w-0 flex-1 truncate font-medium">
                     {basename(group.cwd)}
                   </span>
-                  {bootstrap?.environments &&
+                  {isProjectCollapsed ? (
+                    <span className="shrink-0 text-[10.5px] tabular-nums text-faint group-hover/folder:hidden">
+                      {totalCount}
+                    </span>
+                  ) : null}
+                  {!isProjectCollapsed &&
+                  bootstrap?.environments &&
                   bootstrap.environments.length > 1 &&
                   group.envLabel ? (
                     <span className="shrink-0 rounded bg-hover px-1 py-0.5 text-[9.5px] text-faint group-hover/folder:hidden">
@@ -342,6 +442,7 @@ export function Sidebar() {
                   </button>
                 </div>
 
+                {!isProjectCollapsed ? (
                 <div className="mt-0.5 space-y-0.5 pl-1.5">
                   {visibleSessions.map((session) => {
                     const rowKey = `${session.id}-${session.sessionFile}`;
@@ -496,6 +597,7 @@ export function Sidebar() {
                     )
                   ) : null}
                 </div>
+                ) : null}
               </div>
             );
           })
@@ -697,6 +799,7 @@ export function Sidebar() {
           />
         ) : null}
         <aside
+          style={{ width: Math.min(sidebarWidth, 300) }}
           className={`fixed inset-y-0 left-0 z-40 flex shadow-pop transition-transform duration-200 ${
             sidebarCollapsed ? "-translate-x-full" : "translate-x-0"
           }`}
@@ -709,11 +812,31 @@ export function Sidebar() {
 
   return (
     <aside
-      className={`flex h-full shrink-0 overflow-hidden transition-[width] duration-200 ${
-        sidebarCollapsed ? "w-0" : "w-[236px]"
+      style={{ width: sidebarCollapsed ? 0 : sidebarWidth }}
+      className={`relative flex h-full shrink-0 overflow-hidden ${
+        sidebarResizing ? "" : "transition-[width] duration-200"
       }`}
     >
       {content}
+      {!sidebarCollapsed ? (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整侧边栏宽度"
+          title="拖动调整宽度，双击恢复默认"
+          onPointerDown={startResize}
+          onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+          className="group/resize absolute inset-y-0 right-0 z-20 flex w-2 cursor-col-resize items-center justify-center"
+        >
+          <span
+            className={`h-full w-[2px] rounded-full transition-colors duration-150 ${
+              sidebarResizing
+                ? "bg-accent/70"
+                : "bg-transparent group-hover/resize:bg-line-strong/80"
+            }`}
+          />
+        </div>
+      ) : null}
     </aside>
   );
 }

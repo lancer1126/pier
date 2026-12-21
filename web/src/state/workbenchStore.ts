@@ -58,6 +58,8 @@ export interface WorkbenchState {
   loadingHistoryGroups: Record<string, boolean>;
 
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
+  sidebarResizing: boolean;
   workspacePickerOpen: boolean;
   commandPaletteOpen: boolean;
   toasts: ToastItem[];
@@ -100,6 +102,8 @@ export interface WorkbenchState {
 
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
+  setSidebarWidth: (width: number) => void;
+  setSidebarResizing: (resizing: boolean) => void;
   setWorkspacePickerOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
 
@@ -109,6 +113,31 @@ export interface WorkbenchState {
 }
 
 let detachTransport: (() => void) | null = null;
+
+export const DEFAULT_SIDEBAR_WIDTH = 236;
+export const MIN_SIDEBAR_WIDTH = 180;
+export const MAX_SIDEBAR_WIDTH = 440;
+const SIDEBAR_WIDTH_STORAGE_KEY = "pier.sidebarWidth";
+
+function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_WIDTH;
+  return Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width)));
+}
+
+function loadSidebarWidth(): number {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return clampSidebarWidth(parsed);
+      }
+    }
+  } catch {
+    // localStorage unavailable
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
 
 export function projectGroupKey(envId: string | undefined, cwd: string): string {
   return `${envId || "local"}::${cwd}`;
@@ -232,6 +261,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     historyLoading: false,
     loadingHistoryGroups: {},
     sidebarCollapsed: false,
+    sidebarWidth: loadSidebarWidth(),
+    sidebarResizing: false,
     workspacePickerOpen: false,
     commandPaletteOpen: false,
     toasts: [],
@@ -747,6 +778,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
     },
 
+    setSidebarWidth(width) {
+      const clamped = clampSidebarWidth(width);
+      try {
+        localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // localStorage unavailable
+      }
+      set({ sidebarWidth: clamped });
+    },
+
+    setSidebarResizing(resizing) {
+      set({ sidebarResizing: resizing });
+    },
+
     setWorkspacePickerOpen(open) {
       set({ workspacePickerOpen: open });
     },
@@ -892,6 +937,8 @@ export function resetWorkbenchStore(): void {
     historyLoading: false,
     loadingHistoryGroups: {},
     sidebarCollapsed: false,
+    sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+    sidebarResizing: false,
     workspacePickerOpen: false,
     commandPaletteOpen: false,
     toasts: [],

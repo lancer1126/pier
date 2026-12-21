@@ -39,7 +39,13 @@ function cleanPreviewMarkdown(text: string): string {
     .trim();
 }
 
-export function ChatView({ sessionId }: { sessionId: string }) {
+export function ChatView({
+  sessionId,
+  bottomInset = 0,
+}: {
+  sessionId: string;
+  bottomInset?: number;
+}) {
   const view = useWorkbenchStore((s) => s.sessions[sessionId]);
   const recoverSession = useWorkbenchStore((s) => s.recoverSession);
   const loadOlderMessages = useWorkbenchStore((s) => s.loadOlderMessages);
@@ -361,7 +367,10 @@ export function ChatView({ sessionId }: { sessionId: string }) {
         onScroll={onScroll}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-[860px] px-5 py-6 md:px-9">
+        <div
+          className="mx-auto w-full max-w-[860px] px-5 pt-6 md:px-9"
+          style={{ paddingBottom: bottomInset + 24 }}
+        >
           {/* Top pagination status / manual trigger */}
           {view.hasMore ? (
             <div className="mb-5 flex justify-center">
@@ -534,7 +543,8 @@ export function ChatView({ sessionId }: { sessionId: string }) {
             atBottomRef.current = true;
             setAtBottom(true);
           }}
-          className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-canvas px-3.5 py-1.5 text-[11.5px] text-muted shadow-pop transition-colors duration-150 hover:bg-hover hover:text-ink"
+          style={{ bottom: bottomInset + 12 }}
+          className="absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-canvas px-3.5 py-1.5 text-[11.5px] text-muted shadow-pop transition-colors duration-150 hover:bg-hover hover:text-ink"
         >
           <ArrowDown className="h-3 w-3" />
           回到底部

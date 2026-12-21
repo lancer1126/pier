@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Folder,
   Minus,
@@ -82,6 +82,8 @@ export function TitleBar() {
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const sessions = useWorkbenchStore((s) => s.sessions);
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
+  const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth);
+  const sidebarResizing = useWorkbenchStore((s) => s.sidebarResizing);
   const toggleSidebar = useWorkbenchStore((s) => s.toggleSidebar);
   const terminateSession = useWorkbenchStore((s) => s.terminateSession);
 
@@ -181,9 +183,10 @@ export function TitleBar() {
     <header className="app-drag flex h-[42px] shrink-0 select-none items-center bg-shell text-ink">
       {/* Left cluster aligned with sidebar width */}
       <div
-        className={`flex shrink-0 items-center pl-2.5 pr-2 transition-[width] duration-200 ${
-          sidebarCollapsed ? "w-auto" : "md:w-[236px]"
-        }`}
+        style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+        className={`flex shrink-0 items-center pl-2.5 pr-2 ${
+          sidebarResizing ? "" : "transition-[width] duration-200"
+        } ${sidebarCollapsed ? "w-auto" : "md:w-[var(--sidebar-w)]"}`}
       >
         <button
           type="button"
