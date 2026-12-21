@@ -20,6 +20,7 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@types/diff": "^7.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

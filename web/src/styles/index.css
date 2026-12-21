@@ -181,6 +181,20 @@
   }
 }
 
+@keyframes pier-marquee {
+  0%,
+  14% {
+    transform: translateX(0);
+  }
+  52%,
+  68% {
+    transform: translateX(calc(-1 * var(--marquee-dist, 0px)));
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
 /* Markdown content -------------------------------------------------- */
 
 .markdown-body {
