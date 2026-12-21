@@ -21,14 +21,53 @@ func BuildTurnSummaries(messages []protocol.ChatMessage) []protocol.TurnSummary 
 			continue
 		}
 		preview := extractUserPreview(msg, len(turns)+1)
+		replyPreview := ""
+		ts := msg.Timestamp
+		for j := i + 1; j < len(messages); j++ {
+			if messages[j].Role == "user" {
+				break
+			}
+			if messages[j].Role == "assistant" {
+				if p := extractAssistantPreview(messages[j]); p != "" {
+					replyPreview = p
+				}
+				if ts == 0 && messages[j].Timestamp > 0 {
+					ts = messages[j].Timestamp
+				}
+			}
+		}
 		turns = append(turns, protocol.TurnSummary{
 			Index:        len(turns),
 			MessageIndex: i,
 			MessageID:    msg.ID,
 			Preview:      preview,
+			ReplyPreview: replyPreview,
+			Timestamp:    ts,
 		})
 	}
 	return turns
+}
+
+func extractAssistantPreview(msg protocol.ChatMessage) string {
+	var b strings.Builder
+	for _, part := range msg.Content {
+		if part.Type != "text" || part.Text == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(part.Text)
+	}
+	text := strings.Join(strings.Fields(b.String()), " ")
+	if text == "" {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) > 120 {
+		return string(runes[:120])
+	}
+	return text
 }
 
 func extractUserPreview(msg protocol.ChatMessage, oneBasedTurn int) string {

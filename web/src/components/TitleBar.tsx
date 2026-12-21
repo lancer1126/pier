@@ -141,10 +141,17 @@ export function TitleBar() {
   const retrying = !!view?.retry;
   const compacting = !!state?.isCompacting;
   const streaming = !!state?.isStreaming;
-  const crashed = !!view?.processExit;
+  const exitInfo = view?.processExit ?? null;
+  const idleRecycled = !!exitInfo && /idle timeout|recycled/i.test(exitInfo.error || "");
 
   let statusPill: { label: string; dot: string; tone: string } | null = null;
-  if (crashed) {
+  if (idleRecycled) {
+    statusPill = {
+      label: "已休眠",
+      dot: "bg-faint",
+      tone: "text-muted bg-elevated",
+    };
+  } else if (exitInfo) {
     statusPill = {
       label: "已退出",
       dot: "bg-danger",

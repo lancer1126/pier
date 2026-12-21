@@ -107,6 +107,8 @@ export interface TurnSummary {
   messageIndex: number;
   messageId?: string;
   preview: string;
+  replyPreview?: string;
+  timestamp?: number;
 }
 
 export interface ActiveSessionState {

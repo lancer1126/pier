@@ -77,11 +77,30 @@ export function deriveTurnsFromMessages(
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
+    let replyPreview = "";
+    let timestamp = msg.timestamp;
+    for (let j = i + 1; j < messages.length; j += 1) {
+      if (messages[j].role === "user") break;
+      if (messages[j].role === "assistant") {
+        const reply = (messages[j].content ?? [])
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (reply) replyPreview = reply.slice(0, 120);
+        if (!timestamp && messages[j].timestamp) {
+          timestamp = messages[j].timestamp;
+        }
+      }
+    }
     turns.push({
       index: turns.length,
       messageIndex: startIndex + i,
       messageId: msg.id,
       preview: text.slice(0, 60) || `第 ${turns.length + 1} 轮`,
+      ...(replyPreview ? { replyPreview } : {}),
+      ...(timestamp ? { timestamp } : {}),
     });
   });
   return turns;

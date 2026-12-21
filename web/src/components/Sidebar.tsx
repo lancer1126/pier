@@ -9,7 +9,6 @@ import {
   MoreVertical,
   Plus,
   Power,
-  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -69,7 +68,6 @@ export function Sidebar() {
   const setCommandPaletteOpen = useWorkbenchStore(
     (s) => s.setCommandPaletteOpen,
   );
-  const refreshHistory = useWorkbenchStore((s) => s.refreshHistory);
   const loadMoreProjectHistory = useWorkbenchStore(
     (s) => s.loadMoreProjectHistory,
   );
@@ -282,17 +280,6 @@ export function Sidebar() {
       {/* Section header */}
       <div className="flex shrink-0 items-center justify-between px-3.5 pb-1 pt-2">
         <span className="text-[11px] font-medium text-faint">项目</span>
-        <button
-          type="button"
-          onClick={() => void refreshHistory()}
-          title="刷新会话列表"
-          aria-label="刷新会话列表"
-          className="flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
-        >
-          <RefreshCw
-            className={`h-3 w-3 ${historyLoading ? "animate-spin" : ""}`}
-          />
-        </button>
       </div>
 
       {/* Grouped sessions */}

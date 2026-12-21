@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   Loader2,
@@ -12,6 +13,8 @@ import {
   RotateCcw,
   AlertTriangle,
 } from "lucide-react";
+import type { TurnSummary } from "../types/protocol";
+import { formatMessageTime } from "../lib/format";
 import { useWorkbenchStore } from "../state/workbenchStore";
 import { buildThreadView } from "../state/streamState";
 import { groupThreadForRender } from "../state/renderItems";
@@ -19,6 +22,22 @@ import { ExecutionTrace } from "./ExecutionTrace";
 import { MessageView } from "./MessageView";
 
 const TOP_LOAD_THRESHOLD_PX = 140;
+const TURN_TIP_WIDTH = 296;
+const TURN_TIP_EST_HEIGHT = 132;
+
+interface TurnHoverState {
+  turn: TurnSummary;
+  top: number;
+  left: number;
+}
+
+function cleanPreviewMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[`*_#>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function ChatView({ sessionId }: { sessionId: string }) {
   const view = useWorkbenchStore((s) => s.sessions[sessionId]);
@@ -38,6 +57,23 @@ export function ChatView({ sessionId }: { sessionId: string }) {
 
   const [atBottom, setAtBottom] = useState(true);
   const [activeTurn, setActiveTurn] = useState(0);
+  const [hoveredTurn, setHoveredTurn] = useState<TurnHoverState | null>(null);
+
+  const showTurnTip = (turn: TurnSummary, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const left = Math.min(
+      rect.right + 10,
+      window.innerWidth - TURN_TIP_WIDTH - 12,
+    );
+    const top = Math.max(
+      12,
+      Math.min(
+        rect.top + rect.height / 2 - TURN_TIP_EST_HEIGHT / 2,
+        window.innerHeight - TURN_TIP_EST_HEIGHT - 12,
+      ),
+    );
+    setHoveredTurn({ turn, top, left });
+  };
 
   const thread = useMemo(
     () => (view ? buildThreadView(view) : { messages: [], orphanTools: [] }),
@@ -79,6 +115,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
     pendingAnchorRef.current = null;
     pendingJumpRef.current = null;
     setAtBottom(true);
+    setHoveredTurn(null);
     setActiveTurn(Math.max(0, turns.length - 1));
     scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -251,7 +288,9 @@ export function ChatView({ sessionId }: { sessionId: string }) {
       {turns.length >= 2 ? (
         <nav
           aria-label="对话定位"
-          className="no-scrollbar absolute left-2.5 top-1/2 z-10 hidden max-h-[65%] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto py-1 md:flex"
+          onMouseLeave={() => setHoveredTurn(null)}
+          onScroll={() => setHoveredTurn(null)}
+          className="no-scrollbar absolute left-2.5 top-1/2 z-10 hidden max-h-[65%] -translate-y-1/2 flex-col items-center gap-0 overflow-y-auto py-1 md:flex"
         >
           {turns.map((turn) => {
             const active = turn.index === activeTurn;
@@ -260,10 +299,15 @@ export function ChatView({ sessionId }: { sessionId: string }) {
               <button
                 key={`${turn.index}-${turn.messageIndex}`}
                 type="button"
-                onClick={() => jumpToTurn(turn.index, turn.messageIndex)}
-                title={`第 ${turn.index + 1} 轮：${turn.preview}`}
+                onClick={() => {
+                  setHoveredTurn(null);
+                  jumpToTurn(turn.index, turn.messageIndex);
+                }}
+                onMouseEnter={(e) => showTurnTip(turn, e.currentTarget)}
+                onFocus={(e) => showTurnTip(turn, e.currentTarget)}
+                onBlur={() => setHoveredTurn(null)}
                 aria-label={`跳转到第 ${turn.index + 1} 轮：${turn.preview}`}
-                className="group flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-hover"
+                className="group flex h-3 w-3.5 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-hover"
               >
                 <span
                   className={`block rounded-full transition-all ${
@@ -279,6 +323,38 @@ export function ChatView({ sessionId }: { sessionId: string }) {
           })}
         </nav>
       ) : null}
+
+      {hoveredTurn
+        ? createPortal(
+            <div
+              role="tooltip"
+              style={{
+                top: hoveredTurn.top,
+                left: hoveredTurn.left,
+                width: TURN_TIP_WIDTH,
+              }}
+              className="pointer-events-none fixed z-50 rounded-2xl border border-line bg-canvas px-4 py-3 shadow-pop"
+            >
+              <div className="line-clamp-2 break-words text-[13.5px] font-medium leading-[19px] text-ink">
+                {hoveredTurn.turn.preview}
+              </div>
+              {hoveredTurn.turn.replyPreview ? (
+                <div className="mt-1.5 line-clamp-3 break-words text-[12px] leading-[18px] text-muted">
+                  {cleanPreviewMarkdown(hoveredTurn.turn.replyPreview)}
+                </div>
+              ) : null}
+              <div className="mt-2.5 flex items-center justify-between text-[11px] tabular-nums text-faint">
+                <span>
+                  {hoveredTurn.turn.index + 1} of {turns.length}
+                </span>
+                {hoveredTurn.turn.timestamp ? (
+                  <span>{formatMessageTime(hoveredTurn.turn.timestamp)}</span>
+                ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       <div
         ref={scrollRef}
@@ -405,24 +481,45 @@ export function ChatView({ sessionId }: { sessionId: string }) {
               </div>
             ) : null}
 
-            {view.processExit ? (
-              <div className="mt-6 flex items-start justify-between gap-3 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
-                <div className="min-w-0">
-                  <div className="font-medium">Agent 进程异常退出</div>
-                  <div className="mt-0.5 break-words opacity-90">
-                    {view.processExit.error}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void recoverSession(sessionId)}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-danger/40 bg-canvas px-2.5 py-1.5 text-xs font-medium text-danger transition hover:border-danger/60 hover:bg-danger/15"
+            {view.processExit ? (() => {
+              const isIdleRecycled = /idle timeout|recycled/i.test(
+                view.processExit.error || "",
+              );
+              return (
+                <div
+                  className={`mt-6 flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    isIdleRecycled
+                      ? "border-line bg-subtle/70 text-muted"
+                      : "border-danger/40 bg-danger/10 text-danger"
+                  }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  重新恢复
-                </button>
-              </div>
-            ) : null}
+                  <div className="min-w-0">
+                    <div
+                      className={`font-medium ${isIdleRecycled ? "text-ink/85" : ""}`}
+                    >
+                      {isIdleRecycled ? "会话已空闲休眠" : "Agent 进程异常退出"}
+                    </div>
+                    <div className="mt-0.5 break-words opacity-90">
+                      {isIdleRecycled
+                        ? "长时间未操作，已自动释放后台 Agent 进程以节省内存"
+                        : view.processExit.error}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void recoverSession(sessionId)}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-lg border bg-canvas px-2.5 py-1.5 text-xs font-medium transition ${
+                      isIdleRecycled
+                        ? "border-line text-ink hover:bg-hover"
+                        : "border-danger/40 text-danger hover:border-danger/60 hover:bg-danger/15"
+                    }`}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {isIdleRecycled ? "恢复会话" : "重新恢复"}
+                  </button>
+                </div>
+              );
+            })() : null}
           </div>
         </div>
       </div>

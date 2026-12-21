@@ -216,6 +216,8 @@ type TurnSummary struct {
 	MessageIndex int    `json:"messageIndex"`
 	MessageID    string `json:"messageId,omitempty"`
 	Preview      string `json:"preview"`
+	ReplyPreview string `json:"replyPreview,omitempty"`
+	Timestamp    int64  `json:"timestamp,omitempty"`
 }
 
 // SessionSnapshotResponse is returned by open/get session endpoints.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Database } from "lucide-react";
 import type { ContentPart } from "../types/protocol";
 import type { RenderMessage } from "../state/streamState";
@@ -160,6 +160,72 @@ function UserImages({ parts }: { parts: ContentPart[] }) {
   );
 }
 
+const USER_BUBBLE_MAX_HEIGHT = 260;
+
+function UserPromptBubble({
+  parts,
+  text,
+}: {
+  parts: ContentPart[];
+  text: string;
+}) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    setOverflows(el.scrollHeight > USER_BUBBLE_MAX_HEIGHT + 4);
+  }, [text, parts]);
+
+  const handleToggle = () => {
+    if (!overflows) return;
+    const sel = window.getSelection?.()?.toString();
+    if (sel && sel.length > 0) return;
+    setExpanded((v) => !v);
+  };
+
+  return (
+    <div
+      onClick={handleToggle}
+      role={overflows ? "button" : undefined}
+      tabIndex={overflows ? 0 : undefined}
+      onKeyDown={(e) => {
+        if (overflows && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          setExpanded((v) => !v);
+        }
+      }}
+      title={overflows ? (expanded ? "点击收起" : "点击展开") : undefined}
+      className={`relative max-w-[85%] overflow-hidden rounded-2xl border border-blue-200/70 bg-blue-50 px-4 py-2.5 text-[14px] leading-6 text-ink dark:border-blue-800/45 dark:bg-blue-950/55 ${
+        overflows ? "cursor-pointer" : ""
+      }`}
+    >
+      <div
+        ref={contentRef}
+        style={
+          overflows && !expanded
+            ? { maxHeight: USER_BUBBLE_MAX_HEIGHT }
+            : undefined
+        }
+        className={overflows && !expanded ? "overflow-hidden" : undefined}
+      >
+        <UserImages parts={parts} />
+        {text ? (
+          <div className="whitespace-pre-wrap break-words">{text}</div>
+        ) : null}
+      </div>
+
+      {overflows && !expanded ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-blue-50 via-blue-50/90 to-transparent pb-1.5 pt-8 text-[11px] text-muted dark:from-blue-950/95 dark:via-blue-950/80">
+          点击展开
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function MessageView({
   item,
   turnIndex,
@@ -191,12 +257,7 @@ export function MessageView({
         data-turn-index={turnIndex !== undefined ? String(turnIndex) : undefined}
         className="flex flex-col items-end scroll-mt-4"
       >
-        <div className="max-w-[85%] rounded-2xl border border-blue-200/70 bg-blue-50 px-4 py-2.5 text-[14px] leading-6 text-ink dark:border-blue-800/45 dark:bg-blue-950/55">
-          <UserImages parts={content} />
-          {text ? (
-            <div className="whitespace-pre-wrap break-words">{text}</div>
-          ) : null}
-        </div>
+        <UserPromptBubble parts={content} text={text} />
         {timeLabel || text ? (
           <div className="mt-1 flex items-center justify-end gap-1.5 pr-1 text-faint">
             {timeLabel ? (
