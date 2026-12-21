@@ -62,18 +62,13 @@ pier/
 
 ### Windows 宿主机开发
 
+项目提供了 PowerShell 一键脚本 `scripts/dev.ps1`（与 WSL 下的 `Makefile` 对应）：
+
 ```powershell
-# 1. 启动后端开发服务（代理前端 Vite）
-go run ./cmd/pierd --addr 127.0.0.1:19520 --dev-proxy http://127.0.0.1:5173
-
-# 2. 另开终端启动前端热更新
-cd web
-pnpm install
-pnpm dev
-
-# 3. 运行后端测试
-$env:CGO_ENABLED = "0"
-go test ./...
+.\scripts\dev.ps1          # 启动 pierd (:19520) + Vite (:5173) 热更新开发模式，Ctrl+C 自动退出
+.\scripts\dev.ps1 test     # 运行 Go 测试 (CGO_ENABLED=0)、前端 tsc --noEmit 与 Vitest
+.\scripts\dev.ps1 build    # 构建前端 -> Linux pierd -> 压缩嵌入 pierd.gz -> Windows bin/pier.exe
+.\scripts\dev.ps1 clean    # 清理构建产物
 ```
 
 ### WSL 环境一键命令（Makefile）
