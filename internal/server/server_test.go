@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -123,8 +124,11 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(tokPath)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("token file mode expected 0600, got %v (err=%v)", st.Mode().Perm(), err)
+	if err != nil {
+		t.Fatalf("stat token file failed: %v", err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("token file mode expected 0600, got %v", st.Mode().Perm())
 	}
 
 	mgr := manager.New(manager.Config{}, stubProvider{})
@@ -179,7 +183,8 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 	resp.Body.Close()
 
 	// 5. Open session via REST with bearer token
-	openReq, _ := http.NewRequest("POST", ts.URL+"/api/sessions/open", bytes.NewBufferString(`{"cwd":"`+tmp+`"}`))
+	openBody, _ := json.Marshal(map[string]string{"cwd": tmp})
+	openReq, _ := http.NewRequest("POST", ts.URL+"/api/sessions/open", bytes.NewReader(openBody))
 	openReq.Header.Set("Authorization", "Bearer "+tok)
 	openReq.Header.Set("Content-Type", "application/json")
 	resp, err = http.DefaultClient.Do(openReq)

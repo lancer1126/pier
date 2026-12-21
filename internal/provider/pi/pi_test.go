@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -149,80 +150,109 @@ func TestReadTranscriptActiveBranchAndLegacyV1(t *testing.T) {
 	}
 }
 
+func TestHelperFakePiProcess(t *testing.T) {
+	logPath := os.Getenv("PIER_TEST_FAKE_PI_LOG")
+	if logPath == "" {
+		return
+	}
+
+	state := map[string]any{
+		"model":               map[string]any{"provider": "test", "id": "text-only", "input": []string{"text"}},
+		"thinkingLevel":       "medium",
+		"isStreaming":         false,
+		"isCompacting":        false,
+		"sessionFile":         "",
+		"sessionId":           "pi-sess-1",
+		"messageCount":        0,
+		"pendingMessageCount": 0,
+	}
+
+	writeJSON := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = os.Stdout.Write(append(b, '\n'))
+	}
+	appendLog := func(v any) {
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		b, _ := json.Marshal(v)
+		_, _ = f.Write(append(b, '\n'))
+	}
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		raw := strings.TrimSpace(scanner.Text())
+		if raw == "" {
+			continue
+		}
+		var msg map[string]any
+		if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+			continue
+		}
+		appendLog(msg)
+		typ, _ := msg["type"].(string)
+		rid := msg["id"]
+		switch typ {
+		case "get_state":
+			writeJSON(map[string]any{"type": "response", "id": rid, "command": typ, "success": true, "data": state})
+		case "get_session_stats":
+			writeJSON(map[string]any{
+				"type": "response", "id": rid, "command": typ, "success": true,
+				"data": map[string]any{"contextUsage": map[string]any{"tokens": 1200, "contextWindow": 200000, "percent": 0.6}},
+			})
+		case "get_available_models":
+			writeJSON(map[string]any{
+				"type": "response", "id": rid, "command": typ, "success": true,
+				"data": map[string]any{"models": []map[string]any{
+					{"provider": "test", "id": "text-only", "input": []string{"text"}},
+					{"provider": "test", "id": "vision-model", "input": []string{"text", "image"}},
+				}},
+			})
+		case "get_commands":
+			writeJSON(map[string]any{
+				"type": "response", "id": rid, "command": typ, "success": true,
+				"data": map[string]any{"commands": []map[string]any{
+					{"name": "compact", "description": "Compact context", "source": "extension"},
+				}},
+			})
+		case "set_model":
+			if msg["modelId"] == "vision-model" {
+				state["model"] = map[string]any{"provider": "test", "id": "vision-model", "input": []string{"text", "image"}}
+			}
+			writeJSON(map[string]any{"type": "response", "id": rid, "command": typ, "success": true})
+		case "prompt":
+			writeJSON(map[string]any{"type": "agent_start"})
+			writeJSON(map[string]any{"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "Proceed?"})
+			writeJSON(map[string]any{"type": "extension_ui_request", "id": "ui-w1", "method": "setWidget", "widgetKey": "web-activity", "widgetLines": []string{"searching"}})
+			writeJSON(map[string]any{"type": "extension_ui_request", "id": "ui-s1", "method": "setStatus", "statusKey": "net", "statusText": "ok"})
+			writeJSON(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant", "content": []any{}}})
+			writeJSON(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "contentIndex": 0, "delta": "Hello!"}})
+			writeJSON(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "Hello!"}}}})
+			writeJSON(map[string]any{"type": "agent_end"})
+			writeJSON(map[string]any{"type": "response", "id": rid, "command": typ, "success": true, "data": map[string]any{"disposition": "started"}})
+		case "extension_ui_response":
+		}
+	}
+	os.Exit(0)
+}
+
 func TestPiProviderPromptFollowUpImageFallbackAndExtensionUI(t *testing.T) {
 	tmp := t.TempDir()
 	logFile := filepath.Join(tmp, "received.jsonl")
-	fakePi := filepath.Join(tmp, "fake_pi.py")
-
-	script := `#!/usr/bin/env python3
-import json, sys
-
-log_path = sys.argv[-1]
-state = {
-    "model": {"provider": "test", "id": "text-only", "input": ["text"]},
-    "thinkingLevel": "medium",
-    "isStreaming": False,
-    "isCompacting": False,
-    "sessionFile": "",
-    "sessionId": "pi-sess-1",
-    "messageCount": 0,
-    "pendingMessageCount": 0
-}
-
-def log(obj):
-    with open(log_path, "a") as f:
-        f.write(json.dumps(obj) + "\n")
-
-for raw in sys.stdin:
-    msg = json.loads(raw)
-    log(msg)
-    t = msg.get("type")
-    rid = msg.get("id")
-    if t == "get_state":
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True, "data": state}), flush=True)
-    elif t == "get_session_stats":
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True, "data": {"contextUsage": {"tokens": 1200, "contextWindow": 200000, "percent": 0.6}}}), flush=True)
-    elif t == "get_available_models":
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True, "data": {"models": [
-            {"provider": "test", "id": "text-only", "input": ["text"]},
-            {"provider": "test", "id": "vision-model", "input": ["text", "image"]}
-        ]}}), flush=True)
-    elif t == "get_commands":
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True, "data": {"commands": [
-            {"name": "compact", "description": "Compact context", "source": "extension"}
-        ]}}), flush=True)
-    elif t == "set_model":
-        if msg.get("modelId") == "vision-model":
-            state["model"] = {"provider": "test", "id": "vision-model", "input": ["text", "image"]}
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True}), flush=True)
-    elif t == "prompt":
-        print(json.dumps({"type": "agent_start"}), flush=True)
-        print(json.dumps({"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "Proceed?"}), flush=True)
-        print(json.dumps({"type": "extension_ui_request", "id": "ui-w1", "method": "setWidget", "widgetKey": "web-activity", "widgetLines": ["searching"]}), flush=True)
-        print(json.dumps({"type": "extension_ui_request", "id": "ui-s1", "method": "setStatus", "statusKey": "net", "statusText": "ok"}), flush=True)
-        print(json.dumps({"type": "message_start", "message": {"role": "assistant", "content": []}}), flush=True)
-        print(json.dumps({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Hello!"}}), flush=True)
-        print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hello!"}]}}), flush=True)
-        print(json.dumps({"type": "agent_end"}), flush=True)
-        print(json.dumps({"type": "response", "id": rid, "command": t, "success": True, "data": {"disposition": "started"}}), flush=True)
-    elif t == "extension_ui_response":
-        pass
-`
-	if err := os.WriteFile(fakePi, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	imgDir := filepath.Join(tmp, "imgs")
+
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	t.Setenv("PIER_TEST_FAKE_PI_LOG", logFile)
+
 	prov := NewProvider(Config{
-		Command:      "python3",
-		ExtraArgs:    []string{fakePi},
-		ImageTempDir: imgDir,
-	})
-	// Pass logFile via --session? No, pass extra arg before --mode rpc using a wrapper script so args stay clean.
-	wrapper := filepath.Join(tmp, "pi_wrap.sh")
-	_ = os.WriteFile(wrapper, []byte("#!/bin/sh\nexec python3 "+fakePi+" \"$@\" "+logFile+"\n"), 0o755)
-	prov = NewProvider(Config{
-		Command:      wrapper,
+		Command:      testExe,
+		ExtraArgs:    []string{"-test.run=^TestHelperFakePiProcess$", "--"},
 		ImageTempDir: imgDir,
 	})
 
