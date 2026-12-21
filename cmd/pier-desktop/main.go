@@ -23,7 +23,7 @@ import (
 	"pier/internal/server"
 )
 
-const version = "0.3.0"
+var version = "0.3.0"
 
 func main() {
 	defaultAddr := os.Getenv("PIER_ADDR")
