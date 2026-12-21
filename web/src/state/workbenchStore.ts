@@ -7,6 +7,7 @@ import type {
   ImageAttachment,
   ServerEvent,
   ThinkingLevel,
+  UserPreferences,
 } from "../types/protocol";
 import type {
   AgentTransport,
@@ -20,6 +21,7 @@ import {
   prependOlderMessages,
   type SessionStreamState,
 } from "./streamState";
+import { setThemePersistHandler, useThemeStore } from "./themeStore";
 import { basename, makeId } from "../lib/format";
 
 export interface TabInfo {
@@ -67,6 +69,7 @@ export interface WorkbenchState {
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   sidebarResizing: boolean;
+  collapsedProjects: Record<string, boolean>;
   workspacePickerOpen: boolean;
   commandPaletteOpen: boolean;
   toasts: ToastItem[];
@@ -111,7 +114,10 @@ export interface WorkbenchState {
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
   setSidebarWidth: (width: number) => void;
+  commitSidebarWidth: () => void;
   setSidebarResizing: (resizing: boolean) => void;
+  toggleProjectCollapsed: (groupKey: string) => void;
+  persistPreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   setWorkspacePickerOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
 
@@ -225,6 +231,36 @@ export const DEFAULT_SIDEBAR_WIDTH = 236;
 export const MIN_SIDEBAR_WIDTH = 180;
 export const MAX_SIDEBAR_WIDTH = 440;
 const SIDEBAR_WIDTH_STORAGE_KEY = "pier.sidebarWidth";
+const COLLAPSED_PROJECTS_STORAGE_KEY = "pier.collapsedProjects";
+
+function readStoredCollapsedProjects(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_PROJECTS_STORAGE_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        const map: Record<string, boolean> = {};
+        for (const k of arr) {
+          if (typeof k === "string" && k) map[k] = true;
+        }
+        return map;
+      }
+    }
+  } catch {
+    // localStorage unavailable
+  }
+  return {};
+}
+
+function writeStoredCollapsedProjects(map: Record<string, boolean>): string[] {
+  const keys = Object.keys(map).filter((k) => map[k]);
+  try {
+    localStorage.setItem(COLLAPSED_PROJECTS_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    // localStorage unavailable
+  }
+  return keys;
+}
 
 function clampSidebarWidth(width: number): number {
   if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_WIDTH;
@@ -371,6 +407,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     sidebarCollapsed: false,
     sidebarWidth: loadSidebarWidth(),
     sidebarResizing: false,
+    collapsedProjects: readStoredCollapsedProjects(),
     workspacePickerOpen: false,
     commandPaletteOpen: false,
     toasts: [],
@@ -398,9 +435,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       });
       transport.connect();
 
+      setThemePersistHandler((mode) => {
+        void get().persistPreferences({ theme: mode });
+      });
+
       try {
         const bootstrap = await transport.getBootstrap();
-        set({ bootstrap });
+        const prefs = bootstrap.preferences;
+        const patch: Partial<WorkbenchState> = { bootstrap };
+        if (prefs?.theme === "system" || prefs?.theme === "light" || prefs?.theme === "dark") {
+          useThemeStore.getState().hydrateMode(prefs.theme);
+        }
+        if (typeof prefs?.sidebarWidth === "number" && prefs.sidebarWidth > 0) {
+          const w = clampSidebarWidth(prefs.sidebarWidth);
+          patch.sidebarWidth = w;
+          try {
+            localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(w));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(prefs?.collapsedProjects)) {
+          const map: Record<string, boolean> = {};
+          for (const k of prefs.collapsedProjects) {
+            if (typeof k === "string" && k) map[k] = true;
+          }
+          patch.collapsedProjects = map;
+          writeStoredCollapsedProjects(map);
+        }
+        set(patch);
       } catch (err) {
         addToast("error", errorMessage(err, "无法连接 pier Daemon"));
       }
@@ -977,8 +1040,36 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ sidebarWidth: clamped });
     },
 
+    commitSidebarWidth() {
+      const width = get().sidebarWidth;
+      void get().persistPreferences({ sidebarWidth: width });
+    },
+
     setSidebarResizing(resizing) {
       set({ sidebarResizing: resizing });
+    },
+
+    toggleProjectCollapsed(groupKey) {
+      const cur = get().collapsedProjects;
+      const next: Record<string, boolean> = { ...cur };
+      if (next[groupKey]) {
+        delete next[groupKey];
+      } else {
+        next[groupKey] = true;
+      }
+      const keys = writeStoredCollapsedProjects(next);
+      set({ collapsedProjects: next });
+      void get().persistPreferences({ collapsedProjects: keys });
+    },
+
+    async persistPreferences(patch) {
+      const transport = get().transport;
+      if (!transport || typeof transport.updatePreferences !== "function") return;
+      try {
+        await transport.updatePreferences(patch);
+      } catch {
+        // Best-effort disk persistence; local cache remains intact.
+      }
     },
 
     setWorkspacePickerOpen(open) {
@@ -1154,6 +1245,7 @@ export function resetWorkbenchStore(): void {
     detachTransport();
     detachTransport = null;
   }
+  setThemePersistHandler(null);
   if (historyRefreshTimer) {
     clearTimeout(historyRefreshTimer);
     historyRefreshTimer = null;

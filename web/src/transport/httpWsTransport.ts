@@ -11,6 +11,7 @@ import type {
   ImageAttachment,
   ServerEvent,
   ThinkingLevel,
+  UserPreferences,
 } from "../types/protocol";
 import type {
   AgentTransport,
@@ -38,6 +39,7 @@ interface RawBootstrap {
   defaultWorkspaces?: string[];
   defaultEnvId?: string;
   environments?: EnvironmentInfo[];
+  preferences?: UserPreferences;
 }
 
 export class HttpWsTransport implements AgentTransport {
@@ -173,6 +175,9 @@ export class HttpWsTransport implements AgentTransport {
             ...(raw.environments !== undefined
               ? { environments: raw.environments }
               : {}),
+            ...(raw.preferences !== undefined
+              ? { preferences: raw.preferences }
+              : {}),
           };
           this.bootstrap = info;
           return info;
@@ -202,6 +207,9 @@ export class HttpWsTransport implements AgentTransport {
           : {}),
         ...(raw.environments !== undefined
           ? { environments: raw.environments }
+          : {}),
+        ...(raw.preferences !== undefined
+          ? { preferences: raw.preferences }
           : {}),
       };
       this.token = info.token;
@@ -396,6 +404,15 @@ export class HttpWsTransport implements AgentTransport {
     await this.apiRequest<{ ok?: boolean }>("/api/workspaces/open", {
       method: "POST",
       body: JSON.stringify({ path, ...(envId ? { envId } : {}) }),
+    });
+  }
+
+  async updatePreferences(
+    patch: Partial<UserPreferences>,
+  ): Promise<UserPreferences> {
+    return this.apiRequest<UserPreferences>("/api/preferences", {
+      method: "PUT",
+      body: JSON.stringify(patch),
     });
   }
 

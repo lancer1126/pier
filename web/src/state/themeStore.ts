@@ -43,7 +43,16 @@ export interface ThemeState {
   mode: ThemeMode;
   resolved: ResolvedTheme;
   setMode: (mode: ThemeMode) => void;
+  hydrateMode: (mode: ThemeMode) => void;
   cycleMode: () => void;
+}
+
+let themePersistHandler: ((mode: ThemeMode) => void) | null = null;
+
+export function setThemePersistHandler(
+  handler: ((mode: ThemeMode) => void) | null,
+): void {
+  themePersistHandler = handler;
 }
 
 const initialMode = readStoredMode();
@@ -52,6 +61,16 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: initialMode,
   resolved: resolveTheme(initialMode),
   setMode(mode) {
+    try {
+      localStorage.setItem(STORAGE_KEY, mode);
+    } catch {
+      // ignore storage failures
+    }
+    const resolved = applyTheme(mode);
+    set({ mode, resolved });
+    themePersistHandler?.(mode);
+  },
+  hydrateMode(mode) {
     try {
       localStorage.setItem(STORAGE_KEY, mode);
     } catch {

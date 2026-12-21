@@ -12,6 +12,7 @@ import type {
   ServerEvent,
   ThinkingLevel,
   TurnSummary,
+  UserPreferences,
 } from "../types/protocol";
 
 export type ConnectionStatus = "connected" | "reconnecting" | "disconnected";
@@ -59,6 +60,9 @@ export interface AgentTransport {
   getConnectionStatus(): ConnectionStatus;
 
   getBootstrap(): Promise<BootstrapInfo>;
+  updatePreferences?(
+    patch: Partial<UserPreferences>,
+  ): Promise<UserPreferences>;
   listHistory(
     cwd?: string,
     limit?: number,

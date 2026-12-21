@@ -43,18 +43,20 @@ const fallbackIndexHTML = `<!DOCTYPE html>
 
 // Config configures the HTTP + WebSocket daemon server.
 type Config struct {
-	Version     string
-	BuildHash   string
-	Distro      string
-	Token       string
-	DisableAuth bool
-	DevProxyURL string
+	Version         string
+	BuildHash       string
+	Distro          string
+	Token           string
+	DisableAuth     bool
+	DevProxyURL     string
+	PreferencesPath string
 }
 
 // Server serves HTTP REST, WebSocket events, and embedded/proxied frontend assets.
 type Server struct {
 	cfg      Config
 	hub      *hub.Hub
+	prefs    *preferencesStore
 	mux      *http.ServeMux
 	upgrader websocket.Upgrader
 	devProxy *httputil.ReverseProxy
@@ -83,6 +85,7 @@ func NewWithHub(cfg Config, h *hub.Hub) (*Server, error) {
 	s := &Server{
 		cfg:   cfg,
 		hub:   h,
+		prefs: newPreferencesStore(cfg.PreferencesPath),
 		mux:   http.NewServeMux(),
 		webFS: subFS,
 		upgrader: websocket.Upgrader{
@@ -113,6 +116,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/bootstrap", s.handleBootstrap)
+	s.mux.HandleFunc("GET /api/preferences", s.requireAuth(s.handleGetPreferences))
+	s.mux.HandleFunc("PUT /api/preferences", s.requireAuth(s.handleUpdatePreferences))
 	s.mux.HandleFunc("GET /api/environments", s.requireAuth(s.handleListEnvironments))
 	s.mux.HandleFunc("GET /api/sessions/history", s.requireAuth(s.handleListHistory))
 	s.mux.HandleFunc("GET /api/sessions/history/groups", s.requireAuth(s.handleListHistoryGroups))
@@ -166,6 +171,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.DisableAuth {
 		tok = s.cfg.Token
 	}
+	prefs := s.prefs.Load()
 	writeJSON(w, http.StatusOK, protocol.BootstrapResponse{
 		Token:             tok,
 		Distro:            s.cfg.Distro,
@@ -173,6 +179,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		DefaultWorkspaces: defaults,
 		DefaultEnvID:      s.hub.DefaultEnvID(),
 		Environments:      s.hub.Environments(),
+		Preferences:       &prefs,
 	})
 }
 

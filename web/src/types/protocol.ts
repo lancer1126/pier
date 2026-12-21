@@ -166,6 +166,12 @@ export interface ChatMessage {
   cancelled?: boolean;
 }
 
+export interface UserPreferences {
+  theme?: "system" | "light" | "dark";
+  sidebarWidth?: number;
+  collapsedProjects?: string[];
+}
+
 export interface BootstrapInfo {
   token: string;
   distro: string;
@@ -173,6 +179,7 @@ export interface BootstrapInfo {
   defaultWorkspaces: string[];
   defaultEnvId?: string;
   environments?: EnvironmentInfo[];
+  preferences?: UserPreferences;
 }
 
 export interface DirEntry {

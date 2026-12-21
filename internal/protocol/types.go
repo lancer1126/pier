@@ -189,6 +189,20 @@ type HealthResponse struct {
 	Distro    string `json:"distro"`
 }
 
+// UserPreferences stores persisted desktop/UI preferences in ~/.pier/preferences.json.
+type UserPreferences struct {
+	Theme             string   `json:"theme,omitempty"`             // "system" | "light" | "dark"
+	SidebarWidth      int      `json:"sidebarWidth,omitempty"`      // 180..440
+	CollapsedProjects []string `json:"collapsedProjects,omitempty"` // projectGroupKey list
+}
+
+// UserPreferencesPatch supports partial updates via PUT /api/preferences.
+type UserPreferencesPatch struct {
+	Theme             *string   `json:"theme,omitempty"`
+	SidebarWidth      *int      `json:"sidebarWidth,omitempty"`
+	CollapsedProjects *[]string `json:"collapsedProjects,omitempty"`
+}
+
 // BootstrapResponse is returned by GET /api/bootstrap.
 type BootstrapResponse struct {
 	Token             string            `json:"token"`
@@ -197,6 +211,7 @@ type BootstrapResponse struct {
 	DefaultWorkspaces []string          `json:"defaultWorkspaces"`
 	DefaultEnvID      string            `json:"defaultEnvId,omitempty"`
 	Environments      []EnvironmentInfo `json:"environments,omitempty"`
+	Preferences       *UserPreferences  `json:"preferences,omitempty"`
 }
 
 // OpenSessionRequest is the payload for POST /api/sessions/open.

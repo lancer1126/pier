@@ -134,7 +134,8 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 	mgr := manager.New(manager.Config{}, stubProvider{})
 	defer mgr.Shutdown()
 
-	srv, err := New(Config{Token: tok, Distro: "Ubuntu-24.04"}, mgr)
+	prefsPath := filepath.Join(tmp, "preferences.json")
+	srv, err := New(Config{Token: tok, Distro: "Ubuntu-24.04", PreferencesPath: prefsPath}, mgr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,5 +253,26 @@ func TestServerAuthOriginAndWSFlow(t *testing.T) {
 	snapAfter, err := mgr.GetSession("live-1")
 	if err != nil || len(snapAfter.Messages) != 1 {
 		t.Fatalf("expected persisted session with 1 message after WS disconnect, got %+v err=%v", snapAfter, err)
+	}
+
+	// 8. Preferences persistence (PUT -> disk -> GET /api/bootstrap)
+	putReq, _ := http.NewRequest("PUT", ts.URL+"/api/preferences", bytes.NewBufferString(`{"theme":"dark","sidebarWidth":280,"collapsedProjects":["local::/work"]}`))
+	putReq.Header.Set("Authorization", "Bearer "+tok)
+	putReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(putReq)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("PUT /api/preferences failed: status=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	resp, err = http.Get(ts.URL + "/api/bootstrap")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("GET /api/bootstrap after prefs failed: %v", err)
+	}
+	var boot protocol.BootstrapResponse
+	_ = json.NewDecoder(resp.Body).Decode(&boot)
+	resp.Body.Close()
+	if boot.Preferences == nil || boot.Preferences.Theme != "dark" || boot.Preferences.SidebarWidth != 280 || len(boot.Preferences.CollapsedProjects) != 1 || boot.Preferences.CollapsedProjects[0] != "local::/work" {
+		t.Fatalf("unexpected persisted preferences in bootstrap: %+v", boot.Preferences)
 	}
 }

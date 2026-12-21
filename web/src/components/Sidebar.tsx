@@ -106,9 +106,14 @@ export function Sidebar() {
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
   const sidebarWidth = useWorkbenchStore((s) => s.sidebarWidth);
   const sidebarResizing = useWorkbenchStore((s) => s.sidebarResizing);
+  const collapsedProjects = useWorkbenchStore((s) => s.collapsedProjects);
   const setSidebarCollapsed = useWorkbenchStore((s) => s.setSidebarCollapsed);
   const setSidebarWidth = useWorkbenchStore((s) => s.setSidebarWidth);
+  const commitSidebarWidth = useWorkbenchStore((s) => s.commitSidebarWidth);
   const setSidebarResizing = useWorkbenchStore((s) => s.setSidebarResizing);
+  const toggleProjectCollapsed = useWorkbenchStore(
+    (s) => s.toggleProjectCollapsed,
+  );
   const setWorkspacePickerOpen = useWorkbenchStore(
     (s) => s.setWorkspacePickerOpen,
   );
@@ -131,9 +136,6 @@ export function Sidebar() {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {},
   );
-  const [collapsedGroups, setCollapsedGroups] = useState<
-    Record<string, boolean>
-  >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<SessionMenuState | null>(null);
   const [projectMenu, setProjectMenu] = useState<ProjectMenuState | null>(null);
@@ -321,6 +323,7 @@ export function Sidebar() {
     };
     const onUp = () => {
       setSidebarResizing(false);
+      commitSidebarWidth();
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
       window.removeEventListener("pointermove", onMove);
@@ -390,7 +393,7 @@ export function Sidebar() {
           )
         ) : (
           groups.map((group) => {
-            const isProjectCollapsed = !!collapsedGroups[group.key];
+            const isProjectCollapsed = !!collapsedProjects[group.key];
             const projectMenuActive = projectMenu?.key === group.key;
             const isActiveProject =
               !!activeTab &&
@@ -418,19 +421,13 @@ export function Sidebar() {
                   aria-expanded={!isProjectCollapsed}
                   onClick={() => {
                     hideHoverCard();
-                    setCollapsedGroups((prev) => ({
-                      ...prev,
-                      [group.key]: !prev[group.key],
-                    }));
+                    toggleProjectCollapsed(group.key);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       hideHoverCard();
-                      setCollapsedGroups((prev) => ({
-                        ...prev,
-                        [group.key]: !prev[group.key],
-                      }));
+                      toggleProjectCollapsed(group.key);
                     }
                   }}
                   className={`group/folder flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-[13px] transition-colors duration-150 hover:bg-hover/70 hover:text-ink ${
@@ -930,7 +927,10 @@ export function Sidebar() {
           aria-label="调整侧边栏宽度"
           title="拖动调整宽度，双击恢复默认"
           onPointerDown={startResize}
-          onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+          onDoubleClick={() => {
+            setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+            commitSidebarWidth();
+          }}
           className="group/resize absolute inset-y-0 right-0 z-20 flex w-2 cursor-col-resize items-center justify-center"
         >
           <span
