@@ -195,6 +195,23 @@
   }
 }
 
+@keyframes pier-eq {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.pier-eq-bar {
+  transform-origin: bottom;
+  animation: pier-eq 1s ease-in-out infinite;
+}
+
 /* Markdown content -------------------------------------------------- */
 
 .markdown-body {

@@ -24,6 +24,7 @@ import {
   type ThemeMode,
 } from "../state/themeStore";
 import { useWorkbenchStore } from "../state/workbenchStore";
+import { RunningBars } from "./RunningBars";
 
 function PierMark() {
   return (
@@ -31,7 +32,7 @@ function PierMark() {
       viewBox="0 0 20 20"
       fill="none"
       aria-hidden="true"
-      className="h-4 w-4 text-ink"
+      className="h-5 w-5 text-ink"
     >
       <path
         d="M3 14.5h14M5.5 14.5V8.5M14.5 14.5V8.5M3.5 8.5c2.2-3 4.3-4 6.5-4s4.3 1 6.5 4"
@@ -165,7 +166,12 @@ export function TitleBar() {
   const exitInfo = view?.processExit ?? null;
   const idleRecycled = !!exitInfo && /idle timeout|recycled/i.test(exitInfo.error || "");
 
-  let statusPill: { label: string; dot: string; tone: string } | null = null;
+  let statusPill: {
+    label: string;
+    dot?: string;
+    bars?: boolean;
+    tone: string;
+  } | null = null;
   if (idleRecycled) {
     statusPill = {
       label: "已休眠",
@@ -193,7 +199,7 @@ export function TitleBar() {
   } else if (streaming) {
     statusPill = {
       label: "运行中",
-      dot: "bg-warning animate-breathe",
+      bars: true,
       tone: "text-muted bg-elevated",
     };
   }
@@ -218,7 +224,7 @@ export function TitleBar() {
             <PierMark />
           </span>
           <span className="pointer-events-none absolute inset-0 flex items-center justify-center scale-90 text-muted opacity-0 transition-all duration-150 group-hover:scale-100 group-hover:text-ink group-hover:opacity-100 group-focus-visible:scale-100 group-focus-visible:text-ink group-focus-visible:opacity-100">
-            <PanelLeft className="h-[15px] w-[15px]" />
+            <PanelLeft className="h-4 w-4" />
           </span>
         </button>
 
@@ -265,7 +271,11 @@ export function TitleBar() {
             <span
               className={`flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${statusPill.tone}`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${statusPill.dot}`} />
+              {statusPill.bars ? (
+                <RunningBars className="h-2.5" />
+              ) : statusPill.dot ? (
+                <span className={`h-1.5 w-1.5 rounded-full ${statusPill.dot}`} />
+              ) : null}
               {statusPill.label}
             </span>
           ) : null}

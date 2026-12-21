@@ -122,6 +122,104 @@ export interface WorkbenchState {
 
 let detachTransport: (() => void) | null = null;
 let openSessionSeq = 0;
+let historyRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function compactPromptTitle(raw: string): string {
+  const firstLine =
+    raw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find(Boolean) ?? "";
+  if (firstLine.length <= 64) return firstLine;
+  return `${firstLine.slice(0, 64)}…`;
+}
+
+function matchesHistoryItem(
+  item: HistorySessionSummary,
+  tab: TabInfo,
+  sessionFile?: string,
+): boolean {
+  const sf = sessionFile || tab.sessionFile;
+  if (sf && item.sessionFile) return item.sessionFile === sf;
+  if (tab.historyId && item.id) {
+    return item.id === tab.historyId && item.cwd === tab.cwd;
+  }
+  return item.id === tab.sessionId && item.cwd === tab.cwd;
+}
+
+function upsertOptimisticHistorySession(
+  groups: HistoryProjectGroup[],
+  tab: TabInfo,
+  opts: {
+    title?: string;
+    sessionFile?: string;
+    isRunning: boolean;
+    nowIso: string;
+  },
+): HistoryProjectGroup[] {
+  const gKey = projectGroupKey(tab.envId, tab.cwd);
+  const resolvedFile = opts.sessionFile || tab.sessionFile || "";
+  const resolvedTitle = opts.title || tab.title || basename(tab.cwd);
+  const summary: HistorySessionSummary = {
+    id: tab.historyId || tab.sessionId,
+    provider: tab.provider || "pi",
+    envId: tab.envId,
+    envLabel: tab.envLabel,
+    sessionFile: resolvedFile,
+    cwd: tab.cwd,
+    title: resolvedTitle,
+    lastActivityAt: opts.nowIso,
+    isActive: true,
+    isRunning: opts.isRunning,
+  };
+
+  let foundGroup = false;
+  const nextGroups = groups.map((g) => {
+    if (projectGroupKey(g.envId, g.cwd) !== gKey) return g;
+    foundGroup = true;
+    const existingIdx = g.sessions.findIndex((item) =>
+      matchesHistoryItem(item, tab, resolvedFile),
+    );
+    if (existingIdx >= 0) {
+      const existing = g.sessions[existingIdx];
+      const updated: HistorySessionSummary = {
+        ...existing,
+        sessionFile: resolvedFile || existing.sessionFile,
+        title: existing.title || resolvedTitle,
+        lastActivityAt: opts.nowIso,
+        isActive: true,
+        isRunning: opts.isRunning,
+      };
+      const rest = g.sessions.filter((_, i) => i !== existingIdx);
+      return {
+        ...g,
+        lastActivityAt: opts.nowIso,
+        sessions: [updated, ...rest],
+      };
+    }
+    return {
+      ...g,
+      lastActivityAt: opts.nowIso,
+      totalCount: g.totalCount + 1,
+      sessions: [summary, ...g.sessions],
+    };
+  });
+
+  if (!foundGroup) {
+    const newGroup: HistoryProjectGroup = {
+      envId: tab.envId,
+      envLabel: tab.envLabel,
+      cwd: tab.cwd,
+      sessions: [summary],
+      totalCount: 1,
+      hasMore: false,
+      lastActivityAt: opts.nowIso,
+    };
+    return [newGroup, ...nextGroups];
+  }
+
+  return nextGroups;
+}
 
 export const DEFAULT_SIDEBAR_WIDTH = 236;
 export const MIN_SIDEBAR_WIDTH = 180;
@@ -711,7 +809,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     sendMessage(sessionId, message, images) {
       const transport = get().transport;
       if (!transport) return;
-      const view = get().sessions[sessionId];
+      const state = get();
+      const view = state.sessions[sessionId];
       const trimmed = message.trim();
       if (!trimmed && (!images || images.length === 0)) return;
 
@@ -719,6 +818,42 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       if (compactMatch && (!images || images.length === 0)) {
         transport.compact(sessionId, compactMatch[1]?.trim() || undefined);
         return;
+      }
+
+      // Optimistically insert or bump this session in the sidebar project list
+      // so newly created sessions appear immediately upon the first prompt.
+      const tab = state.tabs.find((t) => t.sessionId === sessionId);
+      if (tab) {
+        const promptTitle = compactPromptTitle(trimmed);
+        const nowIso = new Date().toISOString();
+        const isFirstPrompt =
+          (view?.messages.length ?? 0) === 0 &&
+          (view?.totalMessages ?? 0) === 0;
+        const nextTitle =
+          isFirstPrompt && promptTitle ? promptTitle : tab.title;
+        set((win) => {
+          const nextTabs =
+            nextTitle && nextTitle !== tab.title
+              ? win.tabs.map((t) =>
+                  t.sessionId === sessionId ? { ...t, title: nextTitle } : t,
+                )
+              : win.tabs;
+          const nextGroups = upsertOptimisticHistorySession(
+            win.historyGroups,
+            { ...tab, title: nextTitle },
+            {
+              title: nextTitle,
+              sessionFile: view?.state?.sessionFile || tab.sessionFile,
+              isRunning: true,
+              nowIso,
+            },
+          );
+          return {
+            tabs: nextTabs,
+            historyGroups: nextGroups,
+            history: flattenHistoryGroups(nextGroups),
+          };
+        });
       }
 
       if (view?.state?.isStreaming) {
@@ -907,6 +1042,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const sessionId = event.sessionId;
       if (!sessionId) return;
 
+      let shouldScheduleRefresh = false;
+
       set((state) => {
         const view = state.sessions[sessionId];
         if (!view) return state;
@@ -915,17 +1052,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
         const tab = state.tabs.find((t) => t.sessionId === sessionId);
         let tabs = state.tabs;
-        if (
+        const nextTitle = nextView.state?.title;
+        const nextSessionFile = nextView.state?.sessionFile;
+        const tabNeedsUpdate =
           tab &&
-          nextView.state?.title &&
-          nextView.state.title !== tab.title
-        ) {
+          ((nextTitle && nextTitle !== tab.title) ||
+            (nextSessionFile && nextSessionFile !== tab.sessionFile));
+        if (tabNeedsUpdate) {
           tabs = state.tabs.map((t) =>
             t.sessionId === sessionId
-              ? { ...t, title: nextView.state?.title || t.title }
+              ? {
+                  ...t,
+                  title: nextTitle || t.title,
+                  sessionFile: nextSessionFile || t.sessionFile,
+                }
               : t,
           );
         }
+
+        const effectiveTab = tab
+          ? {
+              ...tab,
+              title: nextTitle || tab.title,
+              sessionFile: nextSessionFile || tab.sessionFile,
+            }
+          : null;
 
         let history = state.history;
         let historyGroups = state.historyGroups;
@@ -939,18 +1090,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           event.type === "compaction_start" ||
           event.type === "compaction_end" ||
           event.type === "message_end";
+
+        if (
+          event.type === "agent_end" ||
+          event.type === "agent_settled" ||
+          (event.type === "state_changed" &&
+            !!nextSessionFile &&
+            nextSessionFile !== tab?.sessionFile)
+        ) {
+          shouldScheduleRefresh = true;
+        }
+
         if (affectsHistory && (history.length > 0 || historyGroups.length > 0)) {
           const nextStreaming = nextView.state?.isStreaming ?? false;
           const exited = event.type === "process_exit";
           const patchItem = (item: HistorySessionSummary): HistorySessionSummary => {
             const matchesTab =
-              tab &&
-              ((tab.sessionFile && item.sessionFile === tab.sessionFile) ||
-                (tab.historyId && item.id === tab.historyId) ||
-                (item.cwd === tab.cwd && !tab.sessionFile && !tab.historyId));
+              effectiveTab &&
+              ((effectiveTab.sessionFile &&
+                item.sessionFile === effectiveTab.sessionFile) ||
+                (effectiveTab.historyId && item.id === effectiveTab.historyId) ||
+                (item.id === effectiveTab.sessionId &&
+                  item.cwd === effectiveTab.cwd) ||
+                (item.cwd === effectiveTab.cwd &&
+                  !effectiveTab.sessionFile &&
+                  !effectiveTab.historyId));
             if (!matchesTab) return item;
             return {
               ...item,
+              sessionFile: effectiveTab.sessionFile || item.sessionFile,
               isActive: !exited,
               isRunning: exited ? false : nextStreaming,
               title: nextView.state?.title || item.title,
@@ -969,6 +1137,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
         return { sessions, tabs, history, historyGroups };
       });
+
+      if (shouldScheduleRefresh && get().transport) {
+        if (historyRefreshTimer) clearTimeout(historyRefreshTimer);
+        historyRefreshTimer = setTimeout(() => {
+          historyRefreshTimer = null;
+          void get().refreshHistory();
+        }, 250);
+      }
     },
   };
 });
@@ -977,6 +1153,10 @@ export function resetWorkbenchStore(): void {
   if (detachTransport) {
     detachTransport();
     detachTransport = null;
+  }
+  if (historyRefreshTimer) {
+    clearTimeout(historyRefreshTimer);
+    historyRefreshTimer = null;
   }
   useWorkbenchStore.setState({
     transport: null,

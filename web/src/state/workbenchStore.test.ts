@@ -260,4 +260,69 @@ describe("workbenchStore session lifecycle and ack recovery", () => {
     expect(hotGroup?.totalCount).toBe(4);
     expect(useWorkbenchStore.getState().history).toHaveLength(5);
   });
+
+  it("immediately inserts a new session into sidebar historyGroups on first prompt", () => {
+    const prompt = vi.fn();
+    const mockTransport = {
+      prompt,
+      listHistoryGroups: vi.fn(async () => []),
+    } as unknown as AgentTransport;
+
+    const st = makeSessionState("s-fresh", {
+      cwd: "/home/projects/pier",
+      sessionFile: "",
+      title: "",
+      messageCount: 0,
+    });
+    const view = createInitialStreamState("s-fresh", st);
+    view.messages = [];
+    view.totalMessages = 0;
+
+    useWorkbenchStore.setState({
+      transport: mockTransport,
+      tabs: [
+        {
+          sessionId: "s-fresh",
+          cwd: "/home/projects/pier",
+          title: "pier",
+          provider: "pi",
+          envId: "local",
+        },
+      ],
+      activeTabId: "s-fresh",
+      sessions: { "s-fresh": view },
+      historyGroups: [
+        {
+          envId: "local",
+          cwd: "/home/projects/pier",
+          sessions: [
+            {
+              id: "old-1",
+              provider: "pi",
+              envId: "local",
+              sessionFile: "/root/.pi/agent/sessions/old-1.jsonl",
+              cwd: "/home/projects/pier",
+              title: "Old session",
+              lastActivityAt: "2026-12-18T00:00:00Z",
+              isActive: false,
+              isRunning: false,
+            },
+          ],
+          totalCount: 1,
+          hasMore: false,
+          lastActivityAt: "2026-12-18T00:00:00Z",
+        },
+      ],
+    });
+
+    useWorkbenchStore.getState().sendMessage("s-fresh", "帮我排查登录接口报错");
+
+    expect(prompt).toHaveBeenCalledWith("s-fresh", "帮我排查登录接口报错", undefined);
+    const group = useWorkbenchStore.getState().historyGroups[0];
+    expect(group?.sessions).toHaveLength(2);
+    expect(group?.sessions[0]?.title).toBe("帮我排查登录接口报错");
+    expect(group?.sessions[0]?.isRunning).toBe(true);
+    expect(group?.totalCount).toBe(2);
+    expect(useWorkbenchStore.getState().tabs[0]?.title).toBe("帮我排查登录接口报错");
+  });
 });

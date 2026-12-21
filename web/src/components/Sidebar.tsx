@@ -28,6 +28,7 @@ import {
   useWorkbenchStore,
 } from "../state/workbenchStore";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { RunningBars } from "./RunningBars";
 import { SidebarSkeleton } from "./Skeletons";
 
 const DEFAULT_VISIBLE_SESSIONS = 5;
@@ -400,6 +401,10 @@ export function Sidebar() {
             const visibleSessions = isExpanded
               ? group.sessions
               : group.sessions.slice(0, DEFAULT_VISIBLE_SESSIONS);
+            const runningSessions = group.sessions.filter((s) => s.isRunning);
+            const sessionsToRender = isProjectCollapsed
+              ? runningSessions
+              : visibleSessions;
             const totalCount = Math.max(group.totalCount, group.sessions.length);
             const hiddenCount = Math.max(0, totalCount - visibleSessions.length);
             const hasMoreToCollapseOrExpand =
@@ -518,9 +523,10 @@ export function Sidebar() {
                   </button>
                 </div>
 
-                {!isProjectCollapsed ? (
+                {sessionsToRender.length > 0 ||
+                (!isProjectCollapsed && hasMoreToCollapseOrExpand) ? (
                 <div className="mt-0.5 space-y-0.5 pl-6">
-                  {visibleSessions.map((session) => {
+                  {sessionsToRender.map((session) => {
                     const rowKey = `${session.id}-${session.sessionFile}`;
                     const selected = isSelectedSession(session);
                     const menuActive = sessionMenu?.key === rowKey;
@@ -552,7 +558,7 @@ export function Sidebar() {
                           className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5 text-left"
                         >
                           {session.isRunning ? (
-                            <span className="h-1.5 w-1.5 shrink-0 animate-breathe rounded-full bg-warning" />
+                            <RunningBars className="h-2.5" />
                           ) : null}
                           <span className="min-w-0 flex-1 truncate text-[13px]">
                             {session.title || "未命名会话"}
@@ -619,7 +625,7 @@ export function Sidebar() {
                     );
                   })}
 
-                  {hasMoreToCollapseOrExpand ? (
+                  {!isProjectCollapsed && hasMoreToCollapseOrExpand ? (
                     isExpanded ? (
                       <div className="flex items-center gap-1">
                         {group.hasMore ? (
