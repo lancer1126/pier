@@ -96,7 +96,7 @@ function Invoke-DesktopBuild {
             $env:CGO_ENABLED = '0'
             $env:GOOS = 'linux'
             $env:GOARCH = 'amd64'
-            & go build -ldflags="$LdFlags" -o $pierdPath ./cmd/pierd
+            & go build -ldflags="$LdFlags -X main.version=$Version" -o $pierdPath ./cmd/pierd
             if ($LASTEXITCODE -ne 0) { throw "go build pierd failed with exit code $LASTEXITCODE" }
 
             Write-Host "==> Compressing pierd -> cmd/pier-desktop/embed/pierd.gz..." -ForegroundColor Cyan
@@ -107,7 +107,7 @@ function Invoke-DesktopBuild {
             Write-Host "==> Building Windows pier.exe (amd64)..." -ForegroundColor Cyan
             $env:GOOS = 'windows'
             $env:GOARCH = 'amd64'
-            & go build -ldflags="$LdFlags -H=windowsgui" -o $pierExePath ./cmd/pier-desktop
+            & go build -ldflags="$LdFlags -H=windowsgui -X main.version=$Version" -o $pierExePath ./cmd/pier-desktop
             if ($LASTEXITCODE -ne 0) { throw "go build pier.exe failed with exit code $LASTEXITCODE" }
             $exeSize = [Math]::Round((Get-Item $pierExePath).Length / 1MB, 2)
             Write-Host "    bin/pier.exe: ${exeSize} MB"
@@ -193,6 +193,20 @@ function Invoke-Clean {
     Remove-Item -Recurse -Force $BinDir, (Join-Path $EmbedDir 'pierd.gz') -ErrorAction SilentlyContinue
 }
 
+function Find-MakeNSIS {
+    $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidates = @(
+        'C:\Program Files (x86)\NSIS\makensis.exe',
+        'C:\Program Files\NSIS\makensis.exe',
+        (Join-Path $env:LOCALAPPDATA 'Programs\NSIS\makensis.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) { return $c }
+    }
+    return $null
+}
+
 switch ($Task) {
     'dev'     { Invoke-Dev }
     'test'    { Invoke-Test }
@@ -201,12 +215,18 @@ switch ($Task) {
     'build'   {
         Invoke-WebBuild
         Invoke-DesktopBuild
-        if (Get-Command makensis -ErrorAction SilentlyContinue) {
+        $makensis = Find-MakeNSIS
+        if ($makensis) {
             Write-Host "==> Building NSIS installer (v$Version)..." -ForegroundColor Cyan
             Push-Location $RepoRoot
             try {
-                & makensis "-DAPP_VERSION=$Version" 'packaging/windows/pier.nsi'
+                & $makensis '/INPUTCHARSET' 'UTF8' "-DAPP_VERSION=$Version" 'packaging/windows/pier.nsi'
                 if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+                $setupPath = Join-Path $BinDir "pier-setup-$Version.exe"
+                if (Test-Path $setupPath) {
+                    $setupSize = [Math]::Round((Get-Item $setupPath).Length / 1MB, 2)
+                    Write-Host "    bin/pier-setup-$Version.exe: ${setupSize} MB"
+                }
             } finally {
                 Pop-Location
             }
