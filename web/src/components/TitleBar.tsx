@@ -336,7 +336,7 @@ export function TitleBar() {
                 <div className="px-2 py-1 text-[10.5px] font-medium text-faint">
                   外观主题
                 </div>
-                <div className="grid grid-cols-3 gap-1 px-1 pb-1">
+                <div className="mx-1 mb-1 flex items-center gap-0.5 rounded-lg bg-subtle p-0.5">
                   {THEME_OPTIONS.map((opt) => {
                     const active = themeMode === opt.mode;
                     return (
@@ -344,18 +344,20 @@ export function TitleBar() {
                         key={opt.mode}
                         type="button"
                         onClick={() => setThemeMode(opt.mode)}
-                        className={`flex items-center justify-center gap-1 rounded-full py-1.5 text-[11px] transition-colors duration-150 ${
+                        className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] transition-all duration-150 ${
+                          opt.mode === "system" ? "flex-[1.35]" : "flex-1"
+                        } ${
                           active
-                            ? "bg-active font-medium text-ink"
-                            : "text-muted hover:bg-hover hover:text-ink"
+                            ? "bg-canvas font-medium text-ink shadow-sm"
+                            : "text-muted hover:text-ink"
                         }`}
                       >
                         {opt.mode === "light" ? (
-                          <Sun className="h-3 w-3" />
+                          <Sun className="h-3 w-3 shrink-0" />
                         ) : opt.mode === "dark" ? (
-                          <Moon className="h-3 w-3" />
+                          <Moon className="h-3 w-3 shrink-0" />
                         ) : (
-                          <Monitor className="h-3 w-3" />
+                          <Monitor className="h-3 w-3 shrink-0" />
                         )}
                         {opt.label}
                       </button>

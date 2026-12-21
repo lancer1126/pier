@@ -42,6 +42,12 @@ export interface ToastItem {
   title?: string;
 }
 
+export interface OpeningSessionInfo {
+  title: string;
+  cwd: string;
+  envLabel?: string;
+}
+
 export interface WorkbenchState {
   transport: AgentTransport | null;
   connection: ConnectionStatus;
@@ -50,6 +56,7 @@ export interface WorkbenchState {
 
   tabs: TabInfo[];
   activeTabId: string | null;
+  openingSession: OpeningSessionInfo | null;
   sessions: Record<string, SessionStreamState>;
 
   history: HistorySessionSummary[];
@@ -72,6 +79,7 @@ export interface WorkbenchState {
     cwd: string,
     opts?: Omit<OpenSessionRequest, "cwd">,
   ) => Promise<void>;
+  openProjectDir: (cwd: string, envId?: string) => Promise<void>;
   setActiveTab: (sessionId: string) => void;
   closeTab: (sessionId: string, options?: { terminate?: boolean }) => Promise<void>;
   terminateSession: (sessionId: string) => Promise<void>;
@@ -113,6 +121,7 @@ export interface WorkbenchState {
 }
 
 let detachTransport: (() => void) | null = null;
+let openSessionSeq = 0;
 
 export const DEFAULT_SIDEBAR_WIDTH = 236;
 export const MIN_SIDEBAR_WIDTH = 180;
@@ -255,6 +264,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     initializing: false,
     tabs: [],
     activeTabId: null,
+    openingSession: null,
     sessions: {},
     history: [],
     historyGroups: [],
@@ -431,7 +441,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           (tab.historyId === summary.id && tab.cwd === summary.cwd),
       );
       if (existing) {
-        set({ activeTabId: existing.sessionId });
+        openSessionSeq += 1;
+        set({ activeTabId: existing.sessionId, openingSession: null });
         const existingView = state.sessions[existing.sessionId];
         if (existingView?.processExit) {
           await get().recoverSession(existing.sessionId);
@@ -447,6 +458,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
       const transport = state.transport;
       if (!transport) return;
+      const seq = ++openSessionSeq;
+      set({
+        openingSession: {
+          title: summary.title || basename(summary.cwd),
+          cwd: summary.cwd,
+          envLabel: summary.envLabel,
+        },
+      });
       try {
         const res = await transport.openSession({
           provider: summary.provider,
@@ -456,6 +475,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           model: summary.model,
           thinkingLevel: summary.thinkingLevel,
         });
+        if (seq !== openSessionSeq) return;
         const id = res.state.sessionId;
         const tab: TabInfo = {
           sessionId: id,
@@ -467,13 +487,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           envLabel: res.state.envLabel || summary.envLabel,
           historyId: summary.id,
         };
-        set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
+        set((win) => ({
+          ...upsertTab(win, tab, res),
+          activeTabId: id,
+          openingSession: null,
+        }));
         transport.subscribe(id, {
           skipSnapshot: true,
           knownTotalMessages: res.totalMessages ?? res.messages.length,
         });
         void get().refreshHistory();
       } catch (err) {
+        if (seq === openSessionSeq) {
+          set({ openingSession: null });
+        }
         addToast("error", errorMessage(err, "打开历史会话失败"));
       }
     },
@@ -481,12 +508,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     async openNewSession(cwd, opts) {
       const transport = get().transport;
       if (!transport) return;
+      const seq = ++openSessionSeq;
+      set({
+        openingSession: {
+          title: basename(cwd),
+          cwd,
+        },
+      });
       try {
         const res = await transport.openSession({
           provider: "pi",
           ...opts,
           cwd,
         });
+        if (seq !== openSessionSeq) return;
         const id = res.state.sessionId;
         const tab: TabInfo = {
           sessionId: id,
@@ -497,13 +532,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           envId: res.state.envId || opts?.envId,
           envLabel: res.state.envLabel,
         };
-        set((win) => ({ ...upsertTab(win, tab, res), activeTabId: id }));
+        set((win) => ({
+          ...upsertTab(win, tab, res),
+          activeTabId: id,
+          openingSession: null,
+        }));
         transport.subscribe(id, {
           skipSnapshot: true,
           knownTotalMessages: res.totalMessages ?? res.messages.length,
         });
         void get().refreshHistory();
       } catch (err) {
+        if (seq === openSessionSeq) {
+          set({ openingSession: null });
+        }
         addToast("error", errorMessage(err, "创建会话失败"));
         throw err;
       }
@@ -511,7 +553,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
     setActiveTab(sessionId) {
       if (get().tabs.some((tab) => tab.sessionId === sessionId)) {
-        set({ activeTabId: sessionId });
+        openSessionSeq += 1;
+        set({ activeTabId: sessionId, openingSession: null });
       }
     },
 
@@ -774,6 +817,17 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ sidebarCollapsed: collapsed });
     },
 
+    async openProjectDir(cwd, envId) {
+      const transport = get().transport;
+      if (!transport) return;
+      try {
+        await transport.openDirectory(cwd, envId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "打开目录失败";
+        get().addToast("error", msg);
+      }
+    },
+
     toggleSidebar() {
       set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
     },
@@ -931,6 +985,7 @@ export function resetWorkbenchStore(): void {
     initializing: false,
     tabs: [],
     activeTabId: null,
+    openingSession: null,
     sessions: {},
     history: [],
     historyGroups: [],

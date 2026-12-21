@@ -4,6 +4,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { GlobalTooltip } from "./components/GlobalTooltip";
 import { SessionPane } from "./components/SessionPane";
 import { Sidebar } from "./components/Sidebar";
+import { ChatSkeleton } from "./components/Skeletons";
 import { TitleBar } from "./components/TitleBar";
 import { ToastStack } from "./components/ToastStack";
 import { WorkspacePicker } from "./components/WorkspacePicker";
@@ -74,6 +75,7 @@ function EmptyState() {
 export default function App() {
   const tabs = useWorkbenchStore((s) => s.tabs);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const openingSession = useWorkbenchStore((s) => s.openingSession);
   const sidebarCollapsed = useWorkbenchStore((s) => s.sidebarCollapsed);
   const activeTab = tabs.find((tab) => tab.sessionId === activeTabId) ?? null;
 
@@ -100,7 +102,9 @@ export default function App() {
           }`}
         >
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] bg-canvas shadow-card">
-            {activeTab ? (
+            {openingSession ? (
+              <ChatSkeleton title={openingSession.title} />
+            ) : activeTab ? (
               <SessionPane key={activeTab.sessionId} tab={activeTab} />
             ) : (
               <EmptyState />

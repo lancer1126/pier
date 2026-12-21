@@ -4,6 +4,7 @@ import {
   Clock,
   Copy,
   Folder,
+  FolderOpen,
   Monitor,
   Moon,
   MoreVertical,
@@ -27,6 +28,7 @@ import {
   useWorkbenchStore,
 } from "../state/workbenchStore";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { SidebarSkeleton } from "./Skeletons";
 
 const DEFAULT_VISIBLE_SESSIONS = 5;
 const HOVER_CARD_DELAY = 250;
@@ -43,6 +45,14 @@ interface SessionMenuState {
   key: string;
   session: HistorySessionSummary;
   openTabId: string | null;
+  top: number;
+  left: number;
+}
+
+interface ProjectMenuState {
+  key: string;
+  cwd: string;
+  envId?: string;
   top: number;
   left: number;
 }
@@ -109,6 +119,7 @@ export function Sidebar() {
   );
   const openHistorySession = useWorkbenchStore((s) => s.openHistorySession);
   const openNewSession = useWorkbenchStore((s) => s.openNewSession);
+  const openProjectDir = useWorkbenchStore((s) => s.openProjectDir);
   const terminateSession = useWorkbenchStore((s) => s.terminateSession);
   const addToast = useWorkbenchStore((s) => s.addToast);
 
@@ -124,9 +135,11 @@ export function Sidebar() {
   >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<SessionMenuState | null>(null);
+  const [projectMenu, setProjectMenu] = useState<ProjectMenuState | null>(null);
   const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const sessionMenuRef = useRef<HTMLDivElement>(null);
+  const projectMenuRef = useRef<HTMLDivElement>(null);
   const hoverTimerRef = useRef<number | null>(null);
 
   const hideHoverCard = () => {
@@ -216,6 +229,30 @@ export function Sidebar() {
       window.removeEventListener("resize", onScroll);
     };
   }, [sessionMenu]);
+
+  useEffect(() => {
+    if (!projectMenu) return;
+    const onDown = (event: MouseEvent) => {
+      if (
+        projectMenuRef.current &&
+        !projectMenuRef.current.contains(event.target as Node)
+      ) {
+        setProjectMenu(null);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setProjectMenu(null);
+    };
+    const onScroll = () => setProjectMenu(null);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [projectMenu]);
 
   const groups = useMemo(
     () =>
@@ -338,16 +375,22 @@ export function Sidebar() {
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
         onScroll={() => {
           if (sessionMenu) setSessionMenu(null);
+          if (projectMenu) setProjectMenu(null);
           hideHoverCard();
         }}
       >
         {groups.length === 0 ? (
-          <div className="px-2 py-8 text-center text-[11.5px] text-faint">
-            {historyLoading ? "加载中…" : "暂无历史会话"}
-          </div>
+          historyLoading ? (
+            <SidebarSkeleton />
+          ) : (
+            <div className="px-2 py-8 text-center text-[11.5px] text-faint">
+              暂无历史会话
+            </div>
+          )
         ) : (
           groups.map((group) => {
             const isProjectCollapsed = !!collapsedGroups[group.key];
+            const projectMenuActive = projectMenu?.key === group.key;
             const isActiveProject =
               !!activeTab &&
               activeTab.cwd === group.cwd &&
@@ -385,8 +428,12 @@ export function Sidebar() {
                       }));
                     }
                   }}
-                  className={`group/folder flex h-7 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-[12px] transition-colors duration-150 hover:bg-hover/70 hover:text-ink ${
-                    isActiveProject ? "text-ink" : "text-muted"
+                  className={`group/folder flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-[13px] transition-colors duration-150 hover:bg-hover/70 hover:text-ink ${
+                    projectMenuActive
+                      ? "bg-hover/70 text-ink"
+                      : isActiveProject
+                        ? "text-ink"
+                        : "text-muted"
                   }`}
                   title={
                     group.envLabel
@@ -398,12 +445,13 @@ export function Sidebar() {
                   <span className="min-w-0 flex-1 truncate font-medium">
                     {basename(group.cwd)}
                   </span>
-                  {isProjectCollapsed ? (
+                  {isProjectCollapsed && !projectMenuActive ? (
                     <span className="shrink-0 text-[10.5px] tabular-nums text-faint group-hover/folder:hidden">
                       {totalCount}
                     </span>
                   ) : null}
                   {!isProjectCollapsed &&
+                  !projectMenuActive &&
                   bootstrap?.environments &&
                   bootstrap.environments.length > 1 &&
                   group.envLabel ? (
@@ -417,12 +465,54 @@ export function Sidebar() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      hideHoverCard();
+                      setSessionMenu(null);
+                      if (projectMenuActive) {
+                        setProjectMenu(null);
+                        return;
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const menuWidth = 160;
+                      const menuHeight = 84;
+                      const left = Math.min(
+                        rect.left,
+                        window.innerWidth - menuWidth - 8,
+                      );
+                      const top =
+                        rect.bottom + menuHeight + 8 > window.innerHeight
+                          ? Math.max(8, rect.top - menuHeight - 4)
+                          : rect.bottom + 4;
+                      setProjectMenu({
+                        key: group.key,
+                        cwd: group.cwd,
+                        envId: group.envId,
+                        top,
+                        left,
+                      });
+                    }}
+                    title="项目操作"
+                    aria-label="项目操作"
+                    className={`${
+                      projectMenuActive
+                        ? "flex bg-active text-ink"
+                        : "hidden text-muted group-hover/folder:flex"
+                    } h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-active hover:text-ink`}
+                  >
+                    <MoreVertical className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProjectMenu(null);
                       void openNewSession(group.cwd, { envId: group.envId });
                       if (isMobile) setSidebarCollapsed(true);
                     }}
                     title={`在 ${basename(group.cwd)} 新建会话`}
                     aria-label={`在 ${basename(group.cwd)} 新建会话`}
-                    className="hidden h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-active hover:text-ink group-hover/folder:flex"
+                    className={`${
+                      projectMenuActive ? "flex" : "hidden group-hover/folder:flex"
+                    } h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-active hover:text-ink`}
                   >
                     <Plus className="h-3 w-3" />
                   </button>
@@ -464,7 +554,7 @@ export function Sidebar() {
                           {session.isRunning ? (
                             <span className="h-1.5 w-1.5 shrink-0 animate-breathe rounded-full bg-warning" />
                           ) : null}
-                          <span className="min-w-0 flex-1 truncate text-[12.5px]">
+                          <span className="min-w-0 flex-1 truncate text-[13px]">
                             {session.title || "未命名会话"}
                           </span>
                           <span
@@ -611,7 +701,7 @@ export function Sidebar() {
             <div className="px-1.5 py-1 text-[10.5px] font-medium text-faint">
               外观主题
             </div>
-            <div className="grid grid-cols-3 gap-1 pb-1.5">
+            <div className="mb-1 flex items-center gap-0.5 rounded-lg bg-subtle p-0.5">
               {THEME_OPTIONS.map((opt) => {
                 const active = themeMode === opt.mode;
                 return (
@@ -619,18 +709,20 @@ export function Sidebar() {
                     key={opt.mode}
                     type="button"
                     onClick={() => setThemeMode(opt.mode)}
-                    className={`flex items-center justify-center gap-1 rounded-full py-1.5 text-[11px] transition-colors duration-150 ${
+                    className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] transition-all duration-150 ${
+                      opt.mode === "system" ? "flex-[1.35]" : "flex-1"
+                    } ${
                       active
-                        ? "bg-active font-medium text-ink"
-                        : "text-muted hover:bg-hover hover:text-ink"
+                        ? "bg-canvas font-medium text-ink shadow-sm"
+                        : "text-muted hover:text-ink"
                     }`}
                   >
                     {opt.mode === "light" ? (
-                      <Sun className="h-3 w-3" />
+                      <Sun className="h-3 w-3 shrink-0" />
                     ) : opt.mode === "dark" ? (
-                      <Moon className="h-3 w-3" />
+                      <Moon className="h-3 w-3 shrink-0" />
                     ) : (
-                      <Monitor className="h-3 w-3" />
+                      <Monitor className="h-3 w-3 shrink-0" />
                     )}
                     {opt.label}
                   </button>
@@ -701,6 +793,41 @@ export function Sidebar() {
             document.body,
           )
         : null}
+
+      {/* Floating project context menu */}
+      {projectMenu ? (
+        <div
+          ref={projectMenuRef}
+          style={{ top: projectMenu.top, left: projectMenu.left }}
+          className="fixed z-50 w-40 overflow-hidden rounded-xl border border-line bg-canvas p-1 shadow-pop"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const { cwd, envId } = projectMenu;
+              setProjectMenu(null);
+              void openProjectDir(cwd, envId);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink/85 transition-colors duration-150 hover:bg-hover hover:text-ink"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-muted" />
+            打开目录
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const cwd = projectMenu.cwd;
+              setProjectMenu(null);
+              const ok = await copyText(cwd);
+              if (ok) addToast("info", `已复制路径：${cwd}`);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink/85 transition-colors duration-150 hover:bg-hover hover:text-ink"
+          >
+            <Copy className="h-3.5 w-3.5 text-muted" />
+            复制目录路径
+          </button>
+        </div>
+      ) : null}
 
       {/* Floating session context menu */}
       {sessionMenu ? (

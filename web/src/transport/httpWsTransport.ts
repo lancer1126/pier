@@ -392,6 +392,13 @@ export class HttpWsTransport implements AgentTransport {
     );
   }
 
+  async openDirectory(path: string, envId?: string): Promise<void> {
+    await this.apiRequest<{ ok?: boolean }>("/api/workspaces/open", {
+      method: "POST",
+      body: JSON.stringify({ path, ...(envId ? { envId } : {}) }),
+    });
+  }
+
   async searchFiles(
     cwd: string,
     q: string,

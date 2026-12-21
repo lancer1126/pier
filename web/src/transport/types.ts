@@ -92,6 +92,7 @@ export interface AgentTransport {
   ): Promise<SessionMessagesPage>;
   closeSession(id: string): Promise<void>;
   listDirs(path?: string, envId?: string): Promise<DirListing>;
+  openDirectory(path: string, envId?: string): Promise<void>;
   searchFiles(
     cwd: string,
     q: string,

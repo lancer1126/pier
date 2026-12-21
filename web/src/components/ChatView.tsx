@@ -20,6 +20,7 @@ import { buildThreadView } from "../state/streamState";
 import { groupThreadForRender } from "../state/renderItems";
 import { ExecutionTrace } from "./ExecutionTrace";
 import { MessageView } from "./MessageView";
+import { OlderMessagesSkeleton } from "./Skeletons";
 
 const TOP_LOAD_THRESHOLD_PX = 140;
 const TURN_TIP_WIDTH = 296;
@@ -373,20 +374,27 @@ export function ChatView({
         >
           {/* Top pagination status / manual trigger */}
           {view.hasMore ? (
-            <div className="mb-5 flex justify-center">
+            <div className="mb-5">
               {view.loadingMore ? (
-                <span className="flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-[11.5px] text-muted">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  加载更早消息…
-                </span>
+                <>
+                  <OlderMessagesSkeleton />
+                  <div className="flex justify-center">
+                    <span className="flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-[11.5px] text-muted">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      加载更早消息…
+                    </span>
+                  </div>
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={triggerLoadOlder}
-                  className="rounded-full px-3 py-1 text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
-                >
-                  向上滚动或点击加载更早消息
-                </button>
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={triggerLoadOlder}
+                    className="rounded-full px-3 py-1 text-[11.5px] text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+                  >
+                    向上滚动或点击加载更早消息
+                  </button>
+                </div>
               )}
             </div>
           ) : null}

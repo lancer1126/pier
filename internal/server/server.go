@@ -124,6 +124,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/sessions/{id}", s.requireAuth(s.handleCloseSession))
 	s.mux.HandleFunc("GET /api/workspaces/dirs", s.requireAuth(s.handleListDirs))
 	s.mux.HandleFunc("GET /api/workspaces/files", s.requireAuth(s.handleSearchFiles))
+	s.mux.HandleFunc("POST /api/workspaces/open", s.requireAuth(s.handleOpenDir))
 	s.mux.HandleFunc("GET /ws", s.handleWS)
 	s.mux.HandleFunc("/", s.handleFrontend)
 }
