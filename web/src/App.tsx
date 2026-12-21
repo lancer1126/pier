@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Plus, Search } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
+import { GlobalTooltip } from "./components/GlobalTooltip";
 import { SessionPane } from "./components/SessionPane";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
@@ -110,6 +111,7 @@ export default function App() {
       <WorkspacePicker />
       <CommandPalette />
       <ToastStack />
+      <GlobalTooltip />
     </div>
   );
 }

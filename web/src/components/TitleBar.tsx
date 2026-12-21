@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Folder,
   Minus,
@@ -78,6 +78,7 @@ const THEME_OPTIONS: Array<{ mode: ThemeMode; label: string }> = [
 ];
 
 export function TitleBar() {
+  const bootstrap = useWorkbenchStore((s) => s.bootstrap);
   const tabs = useWorkbenchStore((s) => s.tabs);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const sessions = useWorkbenchStore((s) => s.sessions);
@@ -140,6 +141,24 @@ export function TitleBar() {
   const provider = state?.provider || activeTab?.provider || "pi";
   const pending = state?.pendingMessageCount ?? 0;
 
+  const headerEnvText = useMemo(() => {
+    const normalize = (raw: string) =>
+      raw.replace(/\s*本机$/, "").replace(" · ", ": ");
+    if (envLabel) {
+      return normalize(envLabel);
+    }
+    const envs = bootstrap?.environments ?? [];
+    const defaultEnv =
+      envs.find((e) => e.id === bootstrap?.defaultEnvId) ?? envs[0];
+    if (defaultEnv?.label) {
+      return normalize(defaultEnv.label);
+    }
+    if (bootstrap?.distro) {
+      return `WSL: ${bootstrap.distro}`;
+    }
+    return "Local";
+  }, [envLabel, bootstrap]);
+
   const retrying = !!view?.retry;
   const compacting = !!state?.isCompacting;
   const streaming = !!state?.isStreaming;
@@ -184,7 +203,7 @@ export function TitleBar() {
       {/* Left cluster aligned with sidebar width */}
       <div
         style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
-        className={`flex shrink-0 items-center pl-2.5 pr-2 ${
+        className={`flex shrink-0 items-center gap-1.5 pl-2.5 pr-2 ${
           sidebarResizing ? "" : "transition-[width] duration-200"
         } ${sidebarCollapsed ? "w-auto" : "md:w-[var(--sidebar-w)]"}`}
       >
@@ -193,7 +212,7 @@ export function TitleBar() {
           onClick={toggleSidebar}
           title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
           aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
-          className="app-no-drag group relative flex h-8 w-8 items-center justify-center rounded-full text-ink transition-colors duration-150 hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
+          className="app-no-drag group relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink transition-colors duration-150 hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
         >
           <span className="flex items-center justify-center transition-all duration-150 group-hover:scale-90 group-hover:opacity-0 group-focus-visible:scale-90 group-focus-visible:opacity-0">
             <PierMark />
@@ -202,6 +221,13 @@ export function TitleBar() {
             <PanelLeft className="h-[15px] w-[15px]" />
           </span>
         </button>
+
+        <div
+          className="app-no-drag flex min-w-0 items-center rounded-full bg-hover/70 px-2 py-0.5 text-[11px] text-muted"
+          title={headerEnvText}
+        >
+          <span className="truncate">{headerEnvText}</span>
+        </div>
       </div>
 
       {/* Center breadcrumb aligned over the main card */}

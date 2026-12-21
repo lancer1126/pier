@@ -50,7 +50,7 @@ export function WorkspacePicker() {
       {
         id: "local",
         kind: bootstrap?.distro ? "wsl" : "linux",
-        label: bootstrap?.distro ? `WSL · ${bootstrap.distro}` : "本机环境",
+        label: bootstrap?.distro ? `WSL · ${bootstrap.distro}` : "Local",
         distro: bootstrap?.distro,
         homeDir: bootstrap?.homeDir,
         available: true,
@@ -344,7 +344,7 @@ export function WorkspacePicker() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-panel/80 px-4 py-3">
           <div className="min-w-0">
             <div className="text-[10px] uppercase tracking-wider text-faint">
-              当前目标 · {selectedEnv?.label || "本机"}
+              当前目标 · {selectedEnv?.label?.replace(/\s*本机$/, "") || "Local"}
             </div>
             <div
               className="truncate font-mono text-[11px] text-muted"

@@ -198,7 +198,7 @@ function UserPromptBubble({
         }
       }}
       title={overflows ? (expanded ? "点击收起" : "点击展开") : undefined}
-      className={`relative max-w-[85%] overflow-hidden rounded-2xl border border-blue-200/70 bg-blue-50 px-4 py-2.5 text-[14px] leading-6 text-ink dark:border-blue-800/45 dark:bg-blue-950/55 ${
+      className={`group relative max-w-[85%] overflow-hidden rounded-2xl border border-blue-200/70 bg-blue-50 px-4 py-2.5 text-[14px] leading-6 text-ink transition-all duration-150 hover:border-blue-300/90 hover:bg-blue-100/70 hover:shadow-sm dark:border-blue-800/45 dark:bg-blue-950/55 dark:hover:border-blue-700/70 dark:hover:bg-blue-950/80 ${
         overflows ? "cursor-pointer" : ""
       }`}
     >
@@ -218,7 +218,7 @@ function UserPromptBubble({
       </div>
 
       {overflows && !expanded ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-blue-50 via-blue-50/90 to-transparent pb-1.5 pt-8 text-[11px] text-muted dark:from-blue-950/95 dark:via-blue-950/80">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-blue-50 via-blue-50/90 to-transparent pb-1.5 pt-8 text-[11px] text-muted transition-colors duration-150 group-hover:from-blue-100/90 group-hover:via-blue-100/75 group-hover:text-ink dark:from-blue-950/95 dark:via-blue-950/80 dark:group-hover:from-blue-950 dark:group-hover:via-blue-950/90">
           点击展开
         </div>
       ) : null}

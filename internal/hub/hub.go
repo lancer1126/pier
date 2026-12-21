@@ -33,10 +33,10 @@ type Hub struct {
 func New(local *manager.Manager, remotes ...RemoteBackend) *Hub {
 	home, _ := os.UserHomeDir()
 	localKind := "linux"
-	localLabel := "Linux 本机"
+	localLabel := "Linux"
 	if runtime.GOOS == "windows" {
 		localKind = "windows"
-		localLabel = "Windows 本机"
+		localLabel = "Windows"
 	} else if d := strings.TrimSpace(os.Getenv("WSL_DISTRO_NAME")); d != "" {
 		localKind = "wsl"
 		localLabel = "WSL · " + d

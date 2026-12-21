@@ -266,22 +266,6 @@ export function Sidebar() {
         ? "重连中"
         : "已断开";
 
-  const footerEnvText = useMemo(() => {
-    if (activeTab?.envLabel) {
-      return activeTab.envLabel.replace(" · ", ": ");
-    }
-    const envs = bootstrap?.environments ?? [];
-    const defaultEnv =
-      envs.find((e) => e.id === bootstrap?.defaultEnvId) ?? envs[0];
-    if (defaultEnv?.label) {
-      return defaultEnv.label.replace(" · ", ": ");
-    }
-    if (bootstrap?.distro) {
-      return `WSL: ${bootstrap.distro}`;
-    }
-    return "本机";
-  }, [activeTab?.envLabel, bootstrap]);
-
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -379,7 +363,7 @@ export function Sidebar() {
               totalCount > DEFAULT_VISIBLE_SESSIONS || group.hasMore;
 
             return (
-              <div key={group.key} className="mt-2.5 first:mt-1">
+              <div key={group.key} className="mt-1 first:mt-0.5">
                 <div
                   role="button"
                   tabIndex={0}
@@ -424,7 +408,9 @@ export function Sidebar() {
                   bootstrap.environments.length > 1 &&
                   group.envLabel ? (
                     <span className="shrink-0 rounded bg-hover px-1 py-0.5 text-[9.5px] text-faint group-hover/folder:hidden">
-                      {group.envLabel.startsWith("WSL") ? "WSL" : "本机"}
+                      {group.envLabel.startsWith("WSL")
+                        ? "WSL"
+                        : group.envLabel.replace(/\s*本机$/, "") || "Local"}
                     </span>
                   ) : null}
                   <button
@@ -443,7 +429,7 @@ export function Sidebar() {
                 </div>
 
                 {!isProjectCollapsed ? (
-                <div className="mt-0.5 space-y-0.5 pl-1.5">
+                <div className="mt-0.5 space-y-0.5 pl-6">
                   {visibleSessions.map((session) => {
                     const rowKey = `${session.id}-${session.sessionFile}`;
                     const selected = isSelectedSession(session);
@@ -604,35 +590,21 @@ export function Sidebar() {
         )}
       </div>
 
-      {/* Bottom footer: Settings + Environment */}
+      {/* Bottom footer: Settings */}
       <div
         ref={settingsRef}
-        className="relative flex h-10 shrink-0 items-center justify-between px-2.5 text-[11.5px] text-muted"
+        className="relative shrink-0 px-2.5 pb-2 pt-1 text-[12.5px] text-muted"
       >
         <button
           type="button"
           onClick={() => setSettingsOpen((v) => !v)}
-          className={`flex h-7 items-center gap-1.5 rounded-full px-2.5 text-muted transition-colors duration-150 hover:bg-hover hover:text-ink ${
+          className={`flex h-8 w-full items-center gap-2 rounded-[10px] px-3 text-muted transition-colors duration-150 hover:bg-hover hover:text-ink ${
             settingsOpen ? "bg-hover text-ink" : ""
           }`}
         >
-          <Settings className="h-3.5 w-3.5" />
+          <Settings className="h-3.5 w-3.5 shrink-0" />
           <span>设置</span>
         </button>
-
-        <div
-          className="flex min-w-0 items-center gap-1.5 pr-1"
-          title={`服务状态：${connectionLabel} · ${footerEnvText}`}
-        >
-          {connection !== "connected" ? (
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${connectionDot}`}
-            />
-          ) : null}
-          <span className="truncate text-[11px] text-muted">
-            {footerEnvText}
-          </span>
-        </div>
 
         {settingsOpen ? (
           <div className="absolute bottom-full left-2.5 right-2.5 z-50 mb-1.5 overflow-hidden rounded-xl border border-line bg-canvas p-2 shadow-pop">
