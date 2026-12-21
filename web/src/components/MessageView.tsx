@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import type { ContentPart } from "../types/protocol";
 import type { RenderMessage } from "../state/streamState";
 import { copyText } from "../lib/clipboard";
-import { compactTimestampAgo } from "../lib/format";
+import { formatMessageTime } from "../lib/format";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCard } from "./ToolCard";
@@ -55,17 +55,47 @@ export function MessageView({
       .filter((p): p is { type: "text"; text: string } => p.type === "text")
       .map((p) => p.text)
       .join("");
+    const timeLabel = formatMessageTime(message.timestamp);
+    const onCopyPrompt = async () => {
+      if (!text) return;
+      const ok = await copyText(text);
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    };
     return (
       <div
         data-turn-index={turnIndex !== undefined ? String(turnIndex) : undefined}
-        className="flex justify-end scroll-mt-4"
+        className="flex flex-col items-end scroll-mt-4"
       >
-        <div className="max-w-[85%] rounded-2xl border border-line/70 bg-subtle px-4 py-2.5 text-[14px] leading-6 text-ink">
+        <div className="max-w-[85%] rounded-2xl border border-blue-200/70 bg-blue-50 px-4 py-2.5 text-[14px] leading-6 text-ink dark:border-blue-800/45 dark:bg-blue-950/55">
           <UserImages parts={content} />
           {text ? (
             <div className="whitespace-pre-wrap break-words">{text}</div>
           ) : null}
         </div>
+        {timeLabel || text ? (
+          <div className="mt-1 flex items-center justify-end gap-1.5 pr-1 text-faint">
+            {timeLabel ? (
+              <span className="text-[11px] tabular-nums">{timeLabel}</span>
+            ) : null}
+            {text ? (
+              <button
+                type="button"
+                onClick={onCopyPrompt}
+                title={copied ? "已复制" : "复制提问"}
+                aria-label="复制提问"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+              >
+                {copied ? (
+                  <Check className="h-3 w-3 text-success" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -187,8 +217,7 @@ export function MessageView({
   }
 
   const fullText = plainTextChunks.join("\n\n").trim();
-  const timeAgo = compactTimestampAgo(message.timestamp);
-  const showFooter = !streaming && (fullText.length > 0 || !!timeAgo);
+  const showFooter = !streaming && fullText.length > 0;
 
   const onCopyReply = async () => {
     if (!fullText) return;
@@ -211,24 +240,19 @@ export function MessageView({
       ) : null}
       {showFooter ? (
         <div className="flex items-center gap-2.5 pt-1 text-faint">
-          {fullText ? (
-            <button
-              type="button"
-              onClick={onCopyReply}
-              title={copied ? "已复制" : "复制回复"}
-              aria-label="复制回复"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-success" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-            </button>
-          ) : null}
-          {timeAgo ? (
-            <span className="text-[11px] text-faint">{timeAgo}</span>
-          ) : null}
+          <button
+            type="button"
+            onClick={onCopyReply}
+            title={copied ? "已复制" : "复制回复"}
+            aria-label="复制回复"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-success" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       ) : null}
     </div>

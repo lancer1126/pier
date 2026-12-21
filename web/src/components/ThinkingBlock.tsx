@@ -10,11 +10,11 @@ export function ThinkingBlock({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="my-2 rounded-xl border border-line/80 bg-subtle/50">
+    <div className="my-1">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
+        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
       >
         <ChevronRight
           className={`h-3.5 w-3.5 text-faint transition-transform ${
@@ -36,7 +36,7 @@ export function ThinkingBlock({
         ) : null}
       </button>
       {open ? (
-        <div className="max-h-80 overflow-y-auto border-t border-line/70 px-3.5 py-3 text-[12.5px] leading-6 text-muted">
+        <div className="ml-3.5 mt-1 max-h-80 overflow-y-auto border-l-2 border-line/70 py-1 pl-3 pr-2 text-[12.5px] leading-6 text-muted">
           <div className="whitespace-pre-wrap break-words font-mono text-[12px]">
             {thinking || "（空）"}
           </div>

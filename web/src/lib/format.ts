@@ -76,6 +76,30 @@ export function compactTimestampAgo(
   return `${day}d ago`;
 }
 
+/** Chat message bubble timestamp: "11:42" today, "12月18日 16:05" same year, "2025年12月18日 16:05" otherwise. */
+export function formatMessageTime(
+  timestamp: number | undefined,
+  now: number = Date.now(),
+): string {
+  if (!timestamp) return "";
+  const ms = timestamp > 1e12 ? timestamp : timestamp * 1000;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const cur = new Date(now);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const isSameYear = d.getFullYear() === cur.getFullYear();
+  const isToday =
+    isSameYear &&
+    d.getMonth() === cur.getMonth() &&
+    d.getDate() === cur.getDate();
+  if (isToday) return `${hh}:${mm}`;
+  const date = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return isSameYear
+    ? `${date} ${hh}:${mm}`
+    : `${d.getFullYear()}年${date} ${hh}:${mm}`;
+}
+
 export function formatTokens(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   if (value < 1000) return String(Math.round(value));

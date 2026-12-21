@@ -174,28 +174,24 @@ export function TitleBar() {
     <header className="app-drag flex h-[42px] shrink-0 select-none items-center bg-shell text-ink">
       {/* Left cluster aligned with sidebar width */}
       <div
-        className={`flex shrink-0 items-center gap-1 pl-3 pr-2 transition-[width] duration-200 ${
+        className={`flex shrink-0 items-center pl-2.5 pr-2 transition-[width] duration-200 ${
           sidebarCollapsed ? "w-auto" : "md:w-[236px]"
         }`}
       >
-        <div
-          className="flex h-7 w-7 items-center justify-center rounded-md text-ink"
-          title="pier"
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+          aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+          className="app-no-drag group relative flex h-8 w-8 items-center justify-center rounded-full text-ink transition-colors duration-150 hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
         >
-          <PierMark />
-        </div>
-
-        <div className="app-no-drag ml-0.5 flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
-            aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors duration-150 hover:bg-hover hover:text-ink"
-          >
+          <span className="flex items-center justify-center transition-all duration-150 group-hover:scale-90 group-hover:opacity-0 group-focus-visible:scale-90 group-focus-visible:opacity-0">
+            <PierMark />
+          </span>
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center scale-90 text-muted opacity-0 transition-all duration-150 group-hover:scale-100 group-hover:text-ink group-hover:opacity-100 group-focus-visible:scale-100 group-focus-visible:text-ink group-focus-visible:opacity-100">
             <PanelLeft className="h-[15px] w-[15px]" />
-          </button>
-        </div>
+          </span>
+        </button>
       </div>
 
       {/* Center breadcrumb aligned over the main card */}

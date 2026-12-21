@@ -274,7 +274,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
         onScroll={onScroll}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-[740px] px-5 py-6 md:px-9">
+        <div className="mx-auto w-full max-w-[860px] px-5 py-6 md:px-9">
           {/* Top pagination status / manual trigger */}
           {view.hasMore ? (
             <div className="mb-5 flex justify-center">

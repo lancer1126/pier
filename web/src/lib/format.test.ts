@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatUpdatedAt } from "./format";
+import { formatMessageTime, formatUpdatedAt } from "./format";
 
 describe("formatUpdatedAt", () => {
   it("formats same-year timestamps as 更新于 12月11日, 16:05", () => {
@@ -16,5 +16,25 @@ describe("formatUpdatedAt", () => {
 
   it("returns empty string for invalid input", () => {
     expect(formatUpdatedAt("not-a-date")).toBe("");
+  });
+});
+
+describe("formatMessageTime", () => {
+  it("formats same-day timestamp as HH:mm", () => {
+    const ts = new Date(2026, 11, 21, 9, 5).getTime();
+    const now = new Date(2026, 11, 21, 11, 42).getTime();
+    expect(formatMessageTime(ts, now)).toBe("09:05");
+  });
+
+  it("formats same-year earlier day with month and day", () => {
+    const ts = new Date(2026, 11, 18, 16, 5).getTime();
+    const now = new Date(2026, 11, 21, 11, 42).getTime();
+    expect(formatMessageTime(ts, now)).toBe("12月18日 16:05");
+  });
+
+  it("formats previous-year timestamp with full year", () => {
+    const ts = new Date(2025, 11, 18, 16, 5).getTime();
+    const now = new Date(2026, 11, 21, 11, 42).getTime();
+    expect(formatMessageTime(ts, now)).toBe("2025年12月18日 16:05");
   });
 });
