@@ -192,6 +192,9 @@ func convertPiMessage(raw map[string]any, fallbackID string) (protocol.ChatMessa
 	if ts, ok := raw["timestamp"].(float64); ok {
 		msg.Timestamp = int64(ts)
 	}
+	if u := convertPiUsage(raw["usage"]); u != nil {
+		msg.Usage = u
+	}
 
 	switch role {
 	case "user", "custom", "assistant":
@@ -260,4 +263,37 @@ func convertPiContent(raw any) []protocol.ContentPart {
 		return parts
 	}
 	return nil
+}
+
+func convertPiUsage(raw any) *protocol.MessageUsage {
+	m, ok := raw.(map[string]any)
+	if !ok || m == nil {
+		return nil
+	}
+	int64Field := func(keys ...string) int64 {
+		for _, k := range keys {
+			if v, ok := m[k].(float64); ok && v > 0 {
+				return int64(v)
+			}
+		}
+		return 0
+	}
+	input := int64Field("input", "inputTokens", "input_tokens")
+	output := int64Field("output", "outputTokens", "output_tokens")
+	cacheRead := int64Field("cacheRead", "cache_read", "cacheReadInputTokens")
+	cacheWrite := int64Field("cacheWrite", "cache_write", "cacheCreationInputTokens")
+	total := int64Field("totalTokens", "total_tokens", "total")
+	if total == 0 {
+		total = input + output + cacheRead + cacheWrite
+	}
+	if total == 0 && input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 {
+		return nil
+	}
+	return &protocol.MessageUsage{
+		Input:       input,
+		Output:      output,
+		CacheRead:   cacheRead,
+		CacheWrite:  cacheWrite,
+		TotalTokens: total,
+	}
 }

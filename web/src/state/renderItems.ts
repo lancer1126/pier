@@ -30,8 +30,19 @@ export interface ExecutionTrace {
   endedAtMs?: number;
 }
 
+export interface TurnUsageSummary {
+  provider?: string;
+  model?: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cacheHitPercent?: number;
+}
+
 export type ThreadRenderBlock =
-  | { kind: "message"; item: RenderMessage }
+  | { kind: "message"; item: RenderMessage; turnUsage?: TurnUsageSummary }
   | { kind: "execution"; trace: ExecutionTrace };
 
 function toMs(timestamp: number | undefined): number | undefined {
@@ -46,6 +57,55 @@ function hasVisibleNonTraceContent(parts: ContentPart[]): boolean {
     (p) =>
       (p.type === "text" && p.text.trim().length > 0) || p.type === "image",
   );
+}
+
+function aggregateTurnUsage(
+  group: RenderMessage[],
+): TurnUsageSummary | undefined {
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let totalTokens = 0;
+  let provider: string | undefined;
+  let model: string | undefined;
+  let hasUsage = false;
+
+  for (const item of group) {
+    if (item.message.provider) provider = item.message.provider;
+    if (item.message.model) model = item.message.model;
+    const u = item.message.usage;
+    if (!u) continue;
+    const uIn = u.input ?? 0;
+    const uOut = u.output ?? 0;
+    const uRead = u.cacheRead ?? 0;
+    const uWrite = u.cacheWrite ?? 0;
+    const uTotal = u.totalTokens ?? uIn + uOut + uRead + uWrite;
+    if (uTotal > 0 || uIn > 0 || uOut > 0 || uRead > 0 || uWrite > 0) {
+      hasUsage = true;
+      input += uIn;
+      output += uOut;
+      cacheRead += uRead;
+      cacheWrite += uWrite;
+      totalTokens += uTotal;
+    }
+  }
+
+  if (!hasUsage) return undefined;
+  const totalInput = input + cacheRead + cacheWrite;
+  const cacheHitPercent =
+    totalInput > 0 ? (cacheRead / totalInput) * 100 : undefined;
+
+  return {
+    provider,
+    model,
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    totalTokens,
+    cacheHitPercent,
+  };
 }
 
 /**
@@ -194,9 +254,19 @@ export function groupThreadForRender(
       });
     }
 
-    for (const reply of replyMessages) {
-      blocks.push({ kind: "message", item: reply });
-    }
+    const turnUsage =
+      isLastGroup && isSessionStreaming
+        ? undefined
+        : aggregateTurnUsage(group);
+
+    replyMessages.forEach((reply, idx) => {
+      const isFinalReply = idx === replyMessages.length - 1;
+      blocks.push({
+        kind: "message",
+        item: reply,
+        ...(isFinalReply && turnUsage ? { turnUsage } : {}),
+      });
+    });
 
     // Consume lastUserTsMs for this turn so a hypothetical orphan group doesn't reuse it.
     lastUserTsMs = undefined;

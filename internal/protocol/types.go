@@ -130,6 +130,15 @@ type ContentPart struct {
 	Arguments any    `json:"arguments,omitempty"`
 }
 
+// MessageUsage captures token usage reported by the model for a single assistant response.
+type MessageUsage struct {
+	Input       int64 `json:"input,omitempty"`
+	Output      int64 `json:"output,omitempty"`
+	CacheRead   int64 `json:"cacheRead,omitempty"`
+	CacheWrite  int64 `json:"cacheWrite,omitempty"`
+	TotalTokens int64 `json:"totalTokens,omitempty"`
+}
+
 // ChatMessage is the provider-agnostic message format used for replay and streaming.
 type ChatMessage struct {
 	ID           string        `json:"id,omitempty"`
@@ -138,6 +147,7 @@ type ChatMessage struct {
 	Content      []ContentPart `json:"content,omitempty"`
 	Provider     string        `json:"provider,omitempty"`
 	Model        string        `json:"model,omitempty"`
+	Usage        *MessageUsage `json:"usage,omitempty"`
 	StopReason   string        `json:"stopReason,omitempty"`
 	ErrorMessage string        `json:"errorMessage,omitempty"`
 	ToolCallID   string        `json:"toolCallId,omitempty"`

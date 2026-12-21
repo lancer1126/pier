@@ -116,7 +116,7 @@ func TestReadTranscriptActiveBranchAndLegacyV1(t *testing.T) {
 		`{"type":"message","id":"u2_old","parentId":"a1","message":{"role":"user","content":"abandoned branch"}}`,
 		`{"type":"session_info","name":"Title without id"}`,
 		`{"type":"message","id":"u2_new","parentId":"a1","message":{"role":"user","content":"active branch question"}}`,
-		`{"type":"message","id":"a2_new","parentId":"u2_new","message":{"role":"assistant","content":[{"type":"text","text":"active answer"}]}}`,
+		`{"type":"message","id":"a2_new","parentId":"u2_new","message":{"role":"assistant","provider":"magpie","model":"deepseek-flash","usage":{"input":427,"output":206,"cacheRead":51968,"cacheWrite":0,"totalTokens":52601},"content":[{"type":"text","text":"active answer"}]}}`,
 	}, "\n")
 
 	msgs, err := ReadTranscript(strings.NewReader(tree))
@@ -128,6 +128,9 @@ func TestReadTranscriptActiveBranchAndLegacyV1(t *testing.T) {
 	}
 	if msgs[2].Content[0].Text != "active branch question" || msgs[3].Content[0].Text != "active answer" {
 		t.Fatalf("active branch mismatch: %+v", msgs)
+	}
+	if msgs[3].Usage == nil || msgs[3].Usage.TotalTokens != 52601 || msgs[3].Usage.CacheRead != 51968 || msgs[3].Usage.Input != 427 || msgs[3].Usage.Output != 206 {
+		t.Fatalf("unexpected parsed usage: %+v", msgs[3].Usage)
 	}
 
 	// Legacy v1 linear format (no id/parentId)

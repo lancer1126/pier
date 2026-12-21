@@ -41,6 +41,15 @@ describe("groupThreadForRender", () => {
         message: {
           id: "a-1",
           role: "assistant",
+          provider: "deepseek-official",
+          model: "deepseek-flash",
+          usage: {
+            input: 50000,
+            output: 5000,
+            cacheRead: 400000,
+            cacheWrite: 0,
+            totalTokens: 455000,
+          },
           timestamp: 1_700_000_010_000,
           content: [
             { type: "thinking", thinking: "Need to inspect business.md" },
@@ -56,6 +65,15 @@ describe("groupThreadForRender", () => {
         message: {
           id: "a-2",
           role: "assistant",
+          provider: "deepseek-official",
+          model: "deepseek-flash",
+          usage: {
+            input: 35157,
+            output: 6640,
+            cacheRead: 449408,
+            cacheWrite: 0,
+            totalTokens: 491205,
+          },
           timestamp: 1_700_000_040_000,
           content: [
             { type: "thinking", thinking: "Try running command" },
@@ -71,6 +89,8 @@ describe("groupThreadForRender", () => {
         message: {
           id: "a-3",
           role: "assistant",
+          provider: "deepseek-official",
+          model: "deepseek-flash",
           timestamp: 1_700_000_131_000,
           content: [
             { type: "thinking", thinking: "Ready to summarize" },
@@ -102,6 +122,12 @@ describe("groupThreadForRender", () => {
       expect(blocks[2].item.message.content).toEqual([
         { type: "text", text: "我读了设计文档，结论如下。" },
       ]);
+      expect(blocks[2].turnUsage).toBeDefined();
+      expect(blocks[2].turnUsage?.totalTokens).toBe(946205);
+      expect(blocks[2].turnUsage?.input).toBe(85157);
+      expect(blocks[2].turnUsage?.cacheRead).toBe(849408);
+      expect(blocks[2].turnUsage?.output).toBe(11640);
+      expect(blocks[2].turnUsage?.cacheHitPercent).toBeCloseTo(90.9, 1);
     }
   });
 

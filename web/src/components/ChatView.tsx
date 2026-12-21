@@ -342,6 +342,7 @@ export function ChatView({ sessionId }: { sessionId: string }) {
                     turnIndex={turnIndexByMessageIndex.get(
                       block.item.messageIndex,
                     )}
+                    turnUsage={block.turnUsage}
                   />
                 </div>
               );

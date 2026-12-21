@@ -136,6 +136,14 @@ export type ContentPart =
   | { type: "image"; data?: string; mimeType: string; path?: string }
   | { type: "toolCall"; id: string; name: string; arguments: unknown };
 
+export interface MessageUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  totalTokens?: number;
+}
+
 export interface ChatMessage {
   id?: string;
   role: "user" | "assistant" | "toolResult" | "bashExecution" | "custom";
@@ -143,6 +151,7 @@ export interface ChatMessage {
   content?: ContentPart[];
   provider?: string;
   model?: string;
+  usage?: MessageUsage;
   stopReason?: string;
   errorMessage?: string;
   toolCallId?: string;

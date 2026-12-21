@@ -1,12 +1,133 @@
-import { useState, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Copy, Database } from "lucide-react";
 import type { ContentPart } from "../types/protocol";
 import type { RenderMessage } from "../state/streamState";
+import type { TurnUsageSummary } from "../state/renderItems";
 import { copyText } from "../lib/clipboard";
-import { formatMessageTime } from "../lib/format";
+import { formatMessageTime, formatTokens } from "../lib/format";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCard } from "./ToolCard";
+
+function formatCompactTok(n: number): string {
+  const s = formatTokens(n);
+  return s.toUpperCase();
+}
+
+function formatModelDisplay(provider?: string, model?: string): string {
+  if (!model) return provider || "—";
+  if (!provider) return model;
+  if (model.startsWith(`${provider}/`)) return model;
+  return `${provider}/${model}`;
+}
+
+function TurnUsageBadge({ usage }: { usage: TurnUsageSummary }) {
+  const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const open = pinned || hovered;
+
+  useEffect(() => {
+    if (!pinned) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setPinned(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPinned(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [pinned]);
+
+  const modelLabel = formatModelDisplay(usage.provider, usage.model);
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <button
+        type="button"
+        onClick={() => setPinned((v) => !v)}
+        className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] transition-colors duration-150 ${
+          open
+            ? "bg-hover text-ink"
+            : "text-faint hover:bg-hover hover:text-ink"
+        }`}
+      >
+        <Database className="h-3 w-3 shrink-0" />
+        <span className="tabular-nums">
+          {formatCompactTok(usage.totalTokens)} tok
+        </span>
+      </button>
+
+      {open ? (
+        <div className="absolute bottom-full left-0 z-30 pb-2">
+          <div className="w-[300px] rounded-2xl border border-line bg-canvas p-4 text-[12.5px] shadow-pop">
+            <div className="flex items-center justify-between gap-3 pb-3">
+              <span className="flex items-center gap-1.5 font-medium text-ink">
+                <Database className="h-3.5 w-3.5 text-ink/80" />
+                本轮用量
+              </span>
+              <span className="font-medium tabular-nums text-ink">
+                {usage.totalTokens.toLocaleString()} tok
+              </span>
+            </div>
+
+            <div className="space-y-2 border-t border-line/70 pt-3 text-[12px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="shrink-0 text-muted">提供方 / 模型</span>
+                <span className="truncate font-mono text-[11.5px] text-muted" title={modelLabel}>
+                  {modelLabel}
+                </span>
+              </div>
+              {usage.cacheHitPercent !== undefined ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted">缓存命中</span>
+                  <span className="tabular-nums text-muted">
+                    {usage.cacheHitPercent.toFixed(1)}%
+                  </span>
+                </div>
+              ) : null}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted">未缓存输入</span>
+                <span className="tabular-nums text-muted">
+                  {usage.input.toLocaleString()} tok
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted">缓存读取</span>
+                <span className="tabular-nums text-muted">
+                  {usage.cacheRead.toLocaleString()} tok
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted">缓存写入</span>
+                <span className="tabular-nums text-muted">
+                  {usage.cacheWrite.toLocaleString()} tok
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted">输出</span>
+                <span className="tabular-nums text-muted">
+                  {usage.output.toLocaleString()} tok
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function UserImages({ parts }: { parts: ContentPart[] }) {
   const images = parts.filter(
@@ -42,9 +163,11 @@ function UserImages({ parts }: { parts: ContentPart[] }) {
 export function MessageView({
   item,
   turnIndex,
+  turnUsage,
 }: {
   item: RenderMessage;
   turnIndex?: number;
+  turnUsage?: TurnUsageSummary;
 }) {
   const { message, streaming, toolCalls } = item;
   const [copied, setCopied] = useState(false);
@@ -217,7 +340,8 @@ export function MessageView({
   }
 
   const fullText = plainTextChunks.join("\n\n").trim();
-  const showFooter = !streaming && fullText.length > 0;
+  const replyTime = formatMessageTime(message.timestamp);
+  const showFooter = !streaming && (fullText.length > 0 || !!turnUsage);
 
   const onCopyReply = async () => {
     if (!fullText) return;
@@ -239,20 +363,28 @@ export function MessageView({
         <div className="text-[11px] text-faint">已中断</div>
       ) : null}
       {showFooter ? (
-        <div className="flex items-center gap-2.5 pt-1 text-faint">
-          <button
-            type="button"
-            onClick={onCopyReply}
-            title={copied ? "已复制" : "复制回复"}
-            aria-label="复制回复"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-success" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-          </button>
+        <div className="flex flex-wrap items-center gap-2 pt-1.5 text-faint">
+          {fullText ? (
+            <button
+              type="button"
+              onClick={onCopyReply}
+              title={copied ? "已复制" : "复制回复"}
+              aria-label="复制回复"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-hover hover:text-ink"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-success" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+          ) : null}
+          {turnUsage ? <TurnUsageBadge usage={turnUsage} /> : null}
+          {replyTime ? (
+            <span className="text-[11.5px] tabular-nums text-faint">
+              {replyTime}
+            </span>
+          ) : null}
         </div>
       ) : null}
     </div>
