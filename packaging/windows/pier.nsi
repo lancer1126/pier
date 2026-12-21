@@ -11,7 +11,7 @@ SetCompressor /SOLID lzma
 !define APP_NAME "pier"
 !define APP_DISPLAY_NAME "pier"
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.0"
+  !define APP_VERSION "0.3.0"
 !endif
 !define APP_PUBLISHER "pier"
 !define APP_EXE "pier.exe"

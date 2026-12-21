@@ -4,7 +4,7 @@ export PATH := /root/.local/bin:/root/.nvm/versions/node/v22.23.5/bin:/usr/local
 BIN_DIR := bin
 EMBED_DIR := cmd/pier-desktop/embed
 LDFLAGS := -s -w
-VERSION := 0.2.0
+VERSION := 0.3.0
 
 .PHONY: all dev web daemon embed-daemon desktop installer build install-daemon test clean
 
